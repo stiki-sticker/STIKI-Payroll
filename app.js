@@ -1,28 +1,10 @@
-// STIKI Payroll — Firebase authentication and role-aware dashboard shell
-import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-import {
-  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
-  sendPasswordResetEmail, sendEmailVerification, reload
-} from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
-
-const firebaseConfig = {
-  apiKey: "AIzaSyB9hhxwRPF7XTdIlcWxts32lBs13d8lYXs",
-  authDomain: "stiki-payroll.firebaseapp.com",
-  projectId: "stiki-payroll",
-  storageBucket: "stiki-payroll.firebasestorage.app",
-  messagingSenderId: "328093724383",
-  appId: "1:328093724383:web:772bf447e82cd97bac036a",
-  measurementId: "G-S02967647P"
-};
-
-const firebaseApp = initializeApp(firebaseConfig);
-const auth = getAuth(firebaseApp);
-window.stikiAuth = { auth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, sendEmailVerification, reload };
-
-const API_URL = "https://script.google.com/macros/s/AKfycbyptFIYQSuYVWKQS7hWQ1mjQ9u5-uH5G4BFxVsxnQ/dev";
+// STIKI Payroll — STIKI User ID authentication and role-aware dashboard shell
+// Firebase Authentication is performed server-side by Google Apps Script.
+// The browser communicates only with the Cloudflare API gateway.
+const API_URL = "https://stiki-payroll-random.stiki-admin.workers.dev/";
 const $ = (id) => document.getElementById(id);
 const form = $("login-form");
-const emailInput = $("email");
+const userIdInput = $("user-id");
 const passwordInput = $("password");
 const signInButton = $("sign-in-button");
 const forgotButton = $("forgot-password");
@@ -35,18 +17,6 @@ function showMessage(text, type = "") {
   message.textContent = text;
   message.className = "auth-message" + (type ? " " + type : "");
   message.hidden = false;
-}
-function friendlyAuthError(error) {
-  const messages = {
-    "auth/invalid-email": "Please enter a valid email address.",
-    "auth/invalid-credential": "The email or password is incorrect.",
-    "auth/user-disabled": "This account is disabled. Please contact STIKI HR.",
-    "auth/too-many-requests": "Too many attempts. Please wait and try again later.",
-    "auth/network-request-failed": "Network error. Check your internet connection.",
-    "auth/email-already-in-use": "This email address is already registered.",
-    "auth/weak-password": "The password does not meet the required length."
-  };
-  return messages[error?.code] || "We couldn't complete that request. Please try again or contact STIKI HR.";
 }
 async function callPayrollApi(payload) {
   const response = await fetch(API_URL, {
@@ -62,23 +32,6 @@ async function callPayrollApi(payload) {
     throw error;
   }
   return result;
-}
-async function authenticateWithPayroll(firebaseUser) {
-  const idToken = await firebaseUser.getIdToken();
-
-  try {
-    return await callPayrollApi({ action: "firebaseLogin", idToken });
-  } catch (error) {
-    // The backend independently checks the one-time bootstrap allowlist.
-    // Do not rely on a hard-coded Firebase UID in the browser.
-    if (
-      error.apiError &&
-      error.message === "STIKI account authorization is unavailable."
-    ) {
-      return callPayrollApi({ action: "developerBootstrap", idToken });
-    }
-    throw error;
-  }
 }
 async function validatePayrollSession(token) {
   return callPayrollApi({
@@ -108,9 +61,9 @@ function clearSession() {
 function roleOf(user) {
   return String(user?.role || user?.Role || "").trim().toUpperCase();
 }
-function displayName(user, firebaseUser) {
+function displayName(user) {
   return user?.name || user?.fullName || user?.Full_Name || user?.employeeName ||
-    user?.email || user?.Email || firebaseUser?.displayName || firebaseUser?.email || "STIKI user";
+    user?.userId || user?.employeeId || "STIKI user";
 }
 function initials(name) {
   return String(name).trim().split(/\s+/).slice(0, 2).map(part => part[0]?.toUpperCase() || "").join("") || "S";
@@ -145,7 +98,6 @@ const pageCopy = {
 };
 
 let activeUser = null;
-let activeFirebaseUser = null;
 let activePage = "overview";
 
 function renderNavigation(role) {
@@ -240,10 +192,10 @@ function renderPage(page) {
   $("page-description").textContent = description;
   $("breadcrumb-current").textContent = heading;
   document.querySelectorAll(".nav-link").forEach(link => link.classList.toggle("active", link.dataset.page === page));
-  const name = displayName(activeUser, activeFirebaseUser);
+  const name = displayName(activeUser);
   const role = roleOf(activeUser);
   const employeeId = activeUser?.employeeId || activeUser?.Employee_ID || activeUser?.employee_id || "Not provided";
-  const email = activeUser?.email || activeUser?.Email || activeFirebaseUser?.email || "Not provided";
+  const userId = activeUser?.userId || "Not provided";
 
   if (page === "overview") {
     $("page-content").innerHTML = `
@@ -259,7 +211,7 @@ function renderPage(page) {
   } else if (page === "profile") {
     $("page-content").innerHTML = `
       <section class="content-card profile-card"><div class="profile-avatar large">${escapeHtml(initials(name))}</div><div><p class="eyebrow">ACCOUNT DETAILS</p><h2>${escapeHtml(name)}</h2><span class="role-pill">${escapeHtml(role)}</span></div></section>
-      <section class="content-card"><h3>Personal information</h3><div class="detail-grid"><div><small>Email address</small><strong>${escapeHtml(email)}</strong></div><div><small>Employee ID</small><strong>${escapeHtml(employeeId)}</strong></div><div><small>Access role</small><strong>${escapeHtml(role)}</strong></div><div><small>Session</small><strong>Active in this browser tab</strong></div></div></section>`;
+      <section class="content-card"><h3>Personal information</h3><div class="detail-grid"><div><small>STIKI User ID</small><strong>${escapeHtml(userId)}</strong></div><div><small>Employee ID</small><strong>${escapeHtml(employeeId)}</strong></div><div><small>Access role</small><strong>${escapeHtml(role)}</strong></div><div><small>Session</small><strong>Active in this browser tab</strong></div></div></section>`;
   } else if (page === "accounts") {
     renderAccountsPage().catch(error => {
       $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open User Accounts.") + '</p></section>';
@@ -272,7 +224,7 @@ function renderPage(page) {
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
 }
-function showDashboard(user, firebaseUser) {
+function showDashboard(user) {
   const role = roleOf(user);
   if (!["DEVELOPER", "ADMIN", "EMPLOYEE"].includes(role)) {
     clearSession();
@@ -280,10 +232,9 @@ function showDashboard(user, firebaseUser) {
     return;
   }
   activeUser = user;
-  activeFirebaseUser = firebaseUser;
   loginView.hidden = true;
   dashboardView.hidden = false;
-  const name = displayName(user, firebaseUser);
+  const name = displayName(user);
   $("sidebar-name").textContent = name;
   $("sidebar-role").textContent = role;
   $("profile-initials").textContent = initials(name);
@@ -296,7 +247,6 @@ function showLogin() {
   dashboardView.hidden = true;
   loginView.hidden = false;
   activeUser = null;
-  activeFirebaseUser = null;
 }
 $("sidebar-nav").addEventListener("click", event => {
   const button = event.target.closest("[data-page]");
@@ -345,7 +295,6 @@ $("sign-out-button").addEventListener("click", async () => {
     console.warn("STIKI backend logout:", error.message);
   } finally {
     clearSession();
-    await signOut(auth).catch(error => console.warn("STIKI Firebase sign-out:", error));
     showLogin();
     $("app-shell").classList.remove("sidebar-open");
     showMessage("You have signed out of STIKI Payroll.", "success");
@@ -355,77 +304,81 @@ $("sign-out-button").addEventListener("click", async () => {
 if (form) {
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    const email = emailInput.value.trim();
+
+    const userId = userIdInput.value.trim();
     const password = passwordInput.value;
-    if (!email || !password) return showMessage("Enter your email address and password.", "error");
-    if (password.length < 6 || password.length > 12) return showMessage("Your password must be 6 to 12 characters.", "error");
+
+    if (!/^\d{1,12}$/.test(userId)) {
+      return showMessage("Enter the numbers after STIKI-. For example, 0001.", "error");
+    }
+
+    if (password.length < 6 || password.length > 12) {
+      return showMessage("Your password must be 6 to 12 characters.", "error");
+    }
+
     signInButton.disabled = true;
     signInButton.textContent = "Signing in…";
     message.hidden = true;
+
     try {
-      const credential = await signInWithEmailAndPassword(auth, email, password);
-      await reload(credential.user);
-      if (!credential.user.emailVerified) {
-        await sendEmailVerification(credential.user);
-        await signOut(auth);
-        showMessage("Your email is not verified yet. We've sent a verification link. Check your inbox and spam folder, then return here to sign in.", "success");
-        return;
+      const payrollSession = await callPayrollApi({
+        action: "userIdLogin",
+        userId: userId,
+        password: password
+      });
+
+      if (!payrollSession.token || !payrollSession.user) {
+        throw new Error("The backend returned an incomplete login session.");
       }
-      const payrollSession = await authenticateWithPayroll(credential.user);
+
       saveSession(payrollSession);
-      showDashboard(payrollSession.user || {}, credential.user);
+      passwordInput.value = "";
+      showDashboard(payrollSession.user);
     } catch (error) {
-      showMessage(error.code ? friendlyAuthError(error) : (error.message || "Payroll authorization could not be completed. Please try again or contact the administrator."), "error");
-      console.warn("STIKI Payroll sign-in:", error.code || error.message);
-      await signOut(auth).catch(() => {});
+      showMessage(
+        error.message || "STIKI sign-in could not be completed. Please try again or contact the administrator.",
+        "error"
+      );
+      console.warn("STIKI User ID sign-in:", error.message);
     } finally {
       signInButton.disabled = false;
       signInButton.textContent = "Sign in";
     }
   });
 }
-forgotButton.addEventListener("click", async () => {
-  const email = emailInput.value.trim();
-  if (!email) return showMessage("Enter your email address first, then select Forgot password.", "error");
-  forgotButton.disabled = true;
-  try {
-    await sendPasswordResetEmail(auth, email);
-    showMessage("If an account exists for that address, a password-reset email has been sent. Check your inbox and spam folder.", "success");
-  } catch (error) {
-    showMessage(friendlyAuthError(error), "error");
-    console.warn("STIKI password reset:", error.code || error.message);
-  } finally {
-    forgotButton.disabled = false;
-  }
+
+forgotButton.addEventListener("click", () => {
+  showMessage(
+    "Password recovery by STIKI User ID is not available yet. Please contact your STIKI administrator for assistance.",
+    "error"
+  );
 });
 
 async function checkBackend() {
   const status = $("system-status"), detail = $("system-detail"), dot = $("status-dot");
   if (!status || !detail || !dot) return;
+
   try {
-    const response = await fetch(API_URL, { method: "GET", redirect: "follow", cache: "no-store" });
-    if (!response.ok) throw new Error("HTTP " + response.status);
-    const result = await response.json();
-    if (result.ok !== true || result.status !== "online") throw new Error("Unexpected health response");
+    const result = await callPayrollApi({ action: "health" });
+
+    if (result.ok !== true || result.status !== "online") {
+      throw new Error("Unexpected health response.");
+    }
+
     status.textContent = "Backend online";
-    detail.textContent = result.databaseConfigured ? "Google Sheets database configured" : "Database configuration needed";
+    detail.textContent = result.databaseConfigured
+      ? "Google Sheets database configured"
+      : "Database configuration needed";
     dot.classList.add("online");
   } catch (error) {
     status.textContent = "Backend check unavailable";
-    detail.textContent = "Browser connection or CORS needs verification";
+    detail.textContent = "Cloudflare or Google Apps Script connection needs verification";
     dot.classList.add("offline");
     console.warn("STIKI Payroll backend health check:", error);
   }
 }
-onAuthStateChanged(auth, async firebaseUser => {
-  console.info("STIKI Firebase auth state:", firebaseUser ? "signed in" : "signed out");
 
-  if (!firebaseUser) {
-    clearSession();
-    showLogin();
-    return;
-  }
-
+async function restorePayrollSession() {
   const session = readSession();
 
   if (!session.token) {
@@ -447,18 +400,17 @@ onAuthStateChanged(auth, async firebaseUser => {
       user: verifiedUser
     });
 
-    showDashboard(verifiedUser, firebaseUser);
+    showDashboard(verifiedUser);
   } catch (error) {
     console.warn("STIKI session validation failed:", error.message);
     clearSession();
-    await signOut(auth).catch(signOutError =>
-      console.warn("STIKI Firebase sign-out after invalid session:", signOutError)
-    );
     showLogin();
     showMessage("Your STIKI session is no longer valid. Please sign in again.", "error");
   }
-});
+}
+
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(console.warn));
 }
 checkBackend();
+restorePayrollSession();
