@@ -18,12 +18,10 @@ function handleAccountApiAction_(action, body) {
   }
 
   if (action === "createUserAccount") {
-    const result = createUserAccount_(actor, {
+    return createFirebaseLinkedUserAccount_(actor, {
       employeeId: body.employeeId,
       role: body.role
     });
-
-    return createFirebaseLinkedUserAccount_(actor, result);
   }
 
   if (action === "resetUserPassword") {
