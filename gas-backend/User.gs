@@ -1,31 +1,37 @@
-
 /**
  * STIKI Payroll - User Account Management
  *
- * Account creation, lookup, password reset and account status.
- * All management functions require a verified actor supplied
- * by the authentication/API layer.
+ * Complete account-management implementation.
+ * Management functions require a trusted actor created by the API layer.
+ * All mutations revalidate authorization while holding the script lock.
  */
 
 function getUsersSheet_() {
   return getSheet_(APP_CONFIG.SHEETS.USERS);
 }
 
-
 function getHeaderMap_(sheet) {
-  const headers = sheet.getRange(
-    1, 1, 1, sheet.getLastColumn()
-  ).getDisplayValues()[0];
+  const lastColumn = sheet.getLastColumn();
+  if (lastColumn < 1) {
+    throw new Error("Sheet has no header row: " + sheet.getName());
+  }
 
+  const headers = sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0];
   const map = {};
 
   headers.forEach(function(header, index) {
-    map[String(header).trim()] = index;
+    const name = String(header || "").trim();
+    if (!name) return;
+
+    if (map[name] !== undefined) {
+      throw new Error("Duplicate column header '" + name + "' in " + sheet.getName() + ".");
+    }
+
+    map[name] = index;
   });
 
   return map;
 }
-
 
 function requireColumns_(map, required) {
   required.forEach(function(name) {
@@ -35,197 +41,237 @@ function requireColumns_(map, required) {
   });
 }
 
-
 function normalizeEmployeeId_(employeeId) {
   return String(employeeId || "").trim().toUpperCase();
 }
 
+function normalizeRole_(role) {
+  return String(role || "").trim().toUpperCase();
+}
 
+function normalizeStatus_(status) {
+  return String(status || "").trim().toUpperCase();
+}
+
+/**
+ * Finds exactly one account for an Employee_ID.
+ * Duplicate records are treated as a data-integrity failure.
+ */
 function getUserByEmployeeId_(employeeId) {
-  const sheet = getUsersSheet_();
-  const map = getHeaderMap_(sheet);
-
-  requireColumns_(map, [
-    "User_ID",
-    "Employee_ID",
-    "Password_Hash",
-    "Password_Salt",
-    "Role",
-    "Status",
-    "Must_Change_Password"
-  ]);
-
-  const values = sheet.getDataRange().getValues();
   const target = normalizeEmployeeId_(employeeId);
+  if (!target) return null;
 
-  for (let i = 1; i < values.length; i++) {
-    if (
-      normalizeEmployeeId_(values[i][map.Employee_ID]) === target
-    ) {
-      return {
-        rowNumber: i + 1,
-        userId: String(values[i][map.User_ID]),
-        employeeId: String(values[i][map.Employee_ID]),
-        passwordHash: String(values[i][map.Password_Hash]),
-        passwordSalt: String(values[i][map.Password_Salt]),
-        role: String(values[i][map.Role]),
-        status: String(values[i][map.Status]),
-        mustChangePassword:
-          values[i][map.Must_Change_Password] === true ||
-          String(values[i][map.Must_Change_Password]).toUpperCase() === "TRUE"
-      };
-    }
-  }
-
-  return null;
-}
-
-
-function getUserById_(userId) {
   const sheet = getUsersSheet_();
   const map = getHeaderMap_(sheet);
 
   requireColumns_(map, [
-    "User_ID",
-    "Employee_ID",
-    "Role",
-    "Status",
-    "Must_Change_Password"
+    "User_ID", "Employee_ID", "Password_Hash", "Password_Salt",
+    "Role", "Status", "Must_Change_Password"
   ]);
 
   const values = sheet.getDataRange().getValues();
+  const matches = [];
 
   for (let i = 1; i < values.length; i++) {
-    if (String(values[i][map.User_ID]) === String(userId)) {
-      return {
-        rowNumber: i + 1,
-        userId: String(values[i][map.User_ID]),
-        employeeId: String(values[i][map.Employee_ID]),
-        role: String(values[i][map.Role]),
-        status: String(values[i][map.Status]),
-        mustChangePassword:
-          values[i][map.Must_Change_Password] === true ||
-          String(values[i][map.Must_Change_Password]).toUpperCase() === "TRUE"
-      };
+    if (normalizeEmployeeId_(values[i][map.Employee_ID]) === target) {
+      matches.push({ rowNumber: i + 1, row: values[i] });
     }
   }
 
-  return null;
+  if (matches.length > 1) {
+    throw new Error("Duplicate user accounts found for this employee. Contact the system administrator.");
+  }
+
+  if (matches.length === 0) return null;
+
+  const match = matches[0];
+  const row = match.row;
+
+  return {
+    rowNumber: match.rowNumber,
+    userId: String(row[map.User_ID] || "").trim(),
+    employeeId: normalizeEmployeeId_(row[map.Employee_ID]),
+    passwordHash: String(row[map.Password_Hash] || ""),
+    passwordSalt: String(row[map.Password_Salt] || ""),
+    role: normalizeRole_(row[map.Role]),
+    status: normalizeStatus_(row[map.Status]),
+    mustChangePassword:
+      row[map.Must_Change_Password] === true ||
+      String(row[map.Must_Change_Password]).toUpperCase() === "TRUE"
+  };
 }
 
+/**
+ * Finds exactly one account by User_ID.
+ */
+function getUserById_(userId) {
+  const target = String(userId || "").trim();
+  if (!target) return null;
 
+  const sheet = getUsersSheet_();
+  const map = getHeaderMap_(sheet);
+
+  requireColumns_(map, [
+    "User_ID", "Employee_ID", "Role", "Status", "Must_Change_Password"
+  ]);
+
+  const values = sheet.getDataRange().getValues();
+  const matches = [];
+
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][map.User_ID] || "").trim() === target) {
+      matches.push({ rowNumber: i + 1, row: values[i] });
+    }
+  }
+
+  if (matches.length > 1) {
+    throw new Error("Duplicate User_ID records detected. Contact the system administrator.");
+  }
+
+  if (!matches.length) return null;
+
+  const match = matches[0];
+  const row = match.row;
+
+  return {
+    rowNumber: match.rowNumber,
+    userId: String(row[map.User_ID] || "").trim(),
+    employeeId: normalizeEmployeeId_(row[map.Employee_ID]),
+    role: normalizeRole_(row[map.Role]),
+    status: normalizeStatus_(row[map.Status]),
+    mustChangePassword:
+      row[map.Must_Change_Password] === true ||
+      String(row[map.Must_Change_Password]).toUpperCase() === "TRUE"
+  };
+}
+
+/**
+ * Revalidates the actor against the current Users sheet.
+ */
 function assertActor_(actor) {
   if (!actor || !actor.userId || !actor.role) {
     throw new Error("Authenticated user context is required.");
   }
 
   const currentUser = getUserById_(actor.userId);
+  const suppliedRole = normalizeRole_(actor.role);
 
-  if (!currentUser ||
-      currentUser.status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE ||
-      currentUser.role !== actor.role) {
+  if (
+    !currentUser ||
+    currentUser.status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE ||
+    currentUser.role !== suppliedRole
+  ) {
     throw new Error("Invalid or inactive user context.");
   }
 
   return currentUser;
 }
 
-
 function assertCanManageRole_(actorRole, targetRole) {
-  if (targetRole === APP_CONFIG.ROLES.DEVELOPER) {
+  const actor = normalizeRole_(actorRole);
+  const target = normalizeRole_(targetRole);
+
+  if (target === APP_CONFIG.ROLES.DEVELOPER) {
     throw new Error("Developer accounts cannot be created here.");
   }
 
-  if (actorRole === APP_CONFIG.ROLES.DEVELOPER) {
-    return;
-  }
+  if (actor === APP_CONFIG.ROLES.DEVELOPER) return;
 
-  if (actorRole === APP_CONFIG.ROLES.ADMIN &&
-      targetRole === APP_CONFIG.ROLES.EMPLOYEE) {
-    return;
-  }
+  if (
+    actor === APP_CONFIG.ROLES.ADMIN &&
+    target === APP_CONFIG.ROLES.EMPLOYEE
+  ) return;
 
   throw new Error("You are not authorized to manage this account.");
 }
 
-
+/**
+ * Requires exactly one matching employee record.
+ */
 function employeeRecordExists_(employeeId) {
+  const target = normalizeEmployeeId_(employeeId);
+  if (!target) return false;
+
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const map = getHeaderMap_(sheet);
-
   requireColumns_(map, ["Employee_ID"]);
 
   const values = sheet.getDataRange().getValues();
-  const target = normalizeEmployeeId_(employeeId);
+  let matches = 0;
 
   for (let i = 1; i < values.length; i++) {
     if (normalizeEmployeeId_(values[i][map.Employee_ID]) === target) {
-      return true;
+      matches++;
     }
   }
 
-  return false;
+  if (matches > 1) {
+    throw new Error("Duplicate employee records found. Resolve the employee records before creating an account.");
+  }
+
+  return matches === 1;
 }
 
+/**
+ * Revokes all active sessions for a user.
+ * The caller MUST already hold the script lock.
+ */
+function revokeUserSessionsUnlocked_(userId) {
+  const targetUserId = String(userId || "").trim();
+  if (!targetUserId) return 0;
+
+  const sheet = getSheet_(APP_CONFIG.SHEETS.SESSIONS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["User_ID", "Revoked_At"]);
+
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+
+  const values = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  const now = new Date();
+  let revoked = 0;
+
+  for (let i = 0; i < values.length; i++) {
+    const row = values[i];
+    if (
+      String(row[map.User_ID] || "").trim() === targetUserId &&
+      !row[map.Revoked_At]
+    ) {
+      sheet.getRange(i + 2, map.Revoked_At + 1).setValue(now);
+      revoked++;
+    }
+  }
+
+  return revoked;
+}
 
 /**
  * Creates an account for an existing employee.
- *
- * data = {
- *   employeeId: "S0001",
- *   role: "EMPLOYEE" or "ADMIN",
- *   temporaryPassword: "..."
- * }
+ * data = { employeeId, role, temporaryPassword }
  */
 function createUserAccount_(actor, data) {
-  const currentActor = assertActor_(actor);
-
-  if (!data) {
-    throw new Error("Account information is required.");
-  }
+  if (!data) throw new Error("Account information is required.");
 
   const employeeId = normalizeEmployeeId_(data.employeeId);
-  const role = String(data.role || "").trim().toUpperCase();
-  const temporaryPassword = String(data.temporaryPassword || "");
+  const role = normalizeRole_(data.role);
+  const temporaryPassword = data.temporaryPassword;
 
-  if (!employeeId) {
-    throw new Error("Employee ID is required.");
-  }
+  if (!employeeId) throw new Error("Employee ID is required.");
 
-  if (![
-    APP_CONFIG.ROLES.ADMIN,
-    APP_CONFIG.ROLES.EMPLOYEE
-  ].includes(role)) {
+  if (![APP_CONFIG.ROLES.ADMIN, APP_CONFIG.ROLES.EMPLOYEE].includes(role)) {
     throw new Error("Invalid account role.");
   }
 
-  assertCanManageRole_(currentActor.role, role);
-
-  if (!employeeRecordExists_(employeeId)) {
-    throw new Error("Employee record does not exist.");
-  }
-
+  // hashPassword_ enforces the existing 6-12 character password policy.
   const passwordData = hashPassword_(temporaryPassword);
   const sheet = getUsersSheet_();
   const map = getHeaderMap_(sheet);
 
-  const required = [
-    "User_ID",
-    "Employee_ID",
-    "Password_Hash",
-    "Password_Salt",
-    "Role",
-    "Status",
-    "Must_Change_Password",
-    "Failed_Login_Attempts",
-    "Locked_Until",
-    "Last_Login_At",
-    "Created_At",
-    "Created_By",
-    "Updated_At"
-  ];
-
-  requireColumns_(map, required);
+  requireColumns_(map, [
+    "User_ID", "Employee_ID", "Password_Hash", "Password_Salt",
+    "Role", "Status", "Must_Change_Password", "Failed_Login_Attempts",
+    "Locked_Until", "Last_Login_At", "Created_At", "Created_By", "Updated_At"
+  ]);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
@@ -233,12 +279,18 @@ function createUserAccount_(actor, data) {
   let newUserId;
 
   try {
+    const currentActor = assertActor_(actor);
+    assertCanManageRole_(currentActor.role, role);
+
+    if (!employeeRecordExists_(employeeId)) {
+      throw new Error("Employee record does not exist.");
+    }
+
     if (getUserByEmployeeId_(employeeId)) {
       throw new Error("An account already exists for this employee.");
     }
 
     newUserId = "USR-" + Utilities.getUuid();
-
     const row = new Array(sheet.getLastColumn()).fill("");
 
     row[map.User_ID] = newUserId;
@@ -256,18 +308,13 @@ function createUserAccount_(actor, data) {
     row[map.Updated_At] = new Date();
 
     sheet.appendRow(row);
-
   } finally {
     lock.releaseLock();
   }
 
   writeAuditLog_(
-    currentActor.userId,
-    currentActor.role,
-    "CREATE_USER",
-    "USER",
-    newUserId,
-    { employeeId: employeeId, role: role }
+    actor.userId, normalizeRole_(actor.role), "CREATE_USER", "USER",
+    newUserId, { employeeId: employeeId, role: role }
   );
 
   return {
@@ -279,96 +326,74 @@ function createUserAccount_(actor, data) {
   };
 }
 
-
 /**
- * Resets an account password.
- * The account must change the temporary password at next login.
+ * Resets an account password and revokes all of its existing sessions.
  */
 function resetUserPassword_(actor, targetUserId, temporaryPassword) {
-  const currentActor = assertActor_(actor);
-  const target = getUserById_(targetUserId);
-
-  if (!target) {
-    throw new Error("Target account not found.");
-  }
-
-  if (target.role === APP_CONFIG.ROLES.DEVELOPER &&
-      currentActor.role !== APP_CONFIG.ROLES.DEVELOPER) {
-    throw new Error("Administrators cannot reset the developer password.");
-  }
-
-  if (currentActor.role === APP_CONFIG.ROLES.ADMIN &&
-      target.role !== APP_CONFIG.ROLES.EMPLOYEE) {
-    throw new Error("Administrators can only reset employee passwords.");
-  }
-
-  const passwordData = hashPassword_(String(temporaryPassword || ""));
+  const passwordData = hashPassword_(temporaryPassword);
   const sheet = getUsersSheet_();
   const map = getHeaderMap_(sheet);
 
   requireColumns_(map, [
-    "Password_Hash",
-    "Password_Salt",
-    "Must_Change_Password",
-    "Failed_Login_Attempts",
-    "Locked_Until",
-    "Updated_At"
+    "Password_Hash", "Password_Salt", "Must_Change_Password",
+    "Failed_Login_Attempts", "Locked_Until", "Updated_At"
   ]);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
 
+  let currentActor;
+  let target;
+
   try {
-    sheet.getRange(target.rowNumber, map.Password_Hash + 1)
-      .setValue(passwordData.hash);
+    currentActor = assertActor_(actor);
+    target = getUserById_(targetUserId);
 
-    sheet.getRange(target.rowNumber, map.Password_Salt + 1)
-      .setValue(passwordData.salt);
+    if (!target) throw new Error("Target account not found.");
 
-    sheet.getRange(target.rowNumber, map.Must_Change_Password + 1)
-      .setValue(true);
+    if (
+      target.role === APP_CONFIG.ROLES.DEVELOPER &&
+      currentActor.role !== APP_CONFIG.ROLES.DEVELOPER
+    ) {
+      throw new Error("Administrators cannot reset the developer password.");
+    }
 
-    sheet.getRange(target.rowNumber, map.Failed_Login_Attempts + 1)
-      .setValue(0);
+    if (
+      currentActor.role === APP_CONFIG.ROLES.ADMIN &&
+      target.role !== APP_CONFIG.ROLES.EMPLOYEE
+    ) {
+      throw new Error("Administrators can only reset employee passwords.");
+    }
 
-    sheet.getRange(target.rowNumber, map.Locked_Until + 1)
-      .clearContent();
+    sheet.getRange(target.rowNumber, map.Password_Hash + 1).setValue(passwordData.hash);
+    sheet.getRange(target.rowNumber, map.Password_Salt + 1).setValue(passwordData.salt);
+    sheet.getRange(target.rowNumber, map.Must_Change_Password + 1).setValue(true);
+    sheet.getRange(target.rowNumber, map.Failed_Login_Attempts + 1).setValue(0);
+    sheet.getRange(target.rowNumber, map.Locked_Until + 1).clearContent();
+    sheet.getRange(target.rowNumber, map.Updated_At + 1).setValue(new Date());
 
-    sheet.getRange(target.rowNumber, map.Updated_At + 1)
-      .setValue(new Date());
-
+    revokeUserSessionsUnlocked_(target.userId);
   } finally {
     lock.releaseLock();
   }
 
   writeAuditLog_(
-    currentActor.userId,
-    currentActor.role,
-    "RESET_PASSWORD",
-    "USER",
-    targetUserId,
-    { employeeId: target.employeeId }
+    currentActor.userId, currentActor.role, "RESET_PASSWORD", "USER",
+    target.userId, { employeeId: target.employeeId, sessionsRevoked: true }
   );
 
   return {
     ok: true,
-    message: "Password reset. User must change it at next login."
+    message: "Password reset. User must sign in again and change the temporary password."
   };
 }
 
-
 /**
- * Activates or deactivates an account.
+ * Activates, deactivates or locks an account.
+ * Non-active status revokes all sessions for the target account.
  */
 function setUserStatus_(actor, targetUserId, newStatus) {
-  const currentActor = assertActor_(actor);
-  const target = getUserById_(targetUserId);
-
-  if (!target) {
-    throw new Error("Target account not found.");
-  }
-
-  const status = String(newStatus || "").trim().toUpperCase();
+  const status = normalizeStatus_(newStatus);
 
   if (![
     APP_CONFIG.ACCOUNT_STATUS.ACTIVE,
@@ -378,38 +403,52 @@ function setUserStatus_(actor, targetUserId, newStatus) {
     throw new Error("Invalid account status.");
   }
 
-  if (target.role === APP_CONFIG.ROLES.DEVELOPER &&
-      currentActor.role !== APP_CONFIG.ROLES.DEVELOPER) {
-    throw new Error("Developer account is protected.");
-  }
-
-  if (currentActor.role === APP_CONFIG.ROLES.ADMIN &&
-      target.role !== APP_CONFIG.ROLES.EMPLOYEE) {
-    throw new Error("Administrators can only manage employee accounts.");
-  }
-
-  if (target.userId === currentActor.userId &&
-      status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
-    throw new Error("You cannot deactivate or lock your own account.");
-  }
-
   const sheet = getUsersSheet_();
   const map = getHeaderMap_(sheet);
-
-  requireColumns_(map, ["Status", "Updated_At"]);
+  requireColumns_(map, ["Status", "Updated_At", "Role", "User_ID"]);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
 
+  let currentActor;
+  let target;
+
   try {
-    if (target.role === APP_CONFIG.ROLES.ADMIN &&
-        status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
+    currentActor = assertActor_(actor);
+    target = getUserById_(targetUserId);
 
+    if (!target) throw new Error("Target account not found.");
+
+    if (
+      target.role === APP_CONFIG.ROLES.DEVELOPER &&
+      currentActor.role !== APP_CONFIG.ROLES.DEVELOPER
+    ) {
+      throw new Error("Developer account is protected.");
+    }
+
+    if (
+      currentActor.role === APP_CONFIG.ROLES.ADMIN &&
+      target.role !== APP_CONFIG.ROLES.EMPLOYEE
+    ) {
+      throw new Error("Administrators can only manage employee accounts.");
+    }
+
+    if (
+      target.userId === currentActor.userId &&
+      status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE
+    ) {
+      throw new Error("You cannot deactivate or lock your own account.");
+    }
+
+    if (
+      target.role === APP_CONFIG.ROLES.ADMIN &&
+      target.status === APP_CONFIG.ACCOUNT_STATUS.ACTIVE &&
+      status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE
+    ) {
       const values = sheet.getDataRange().getValues();
-
       const activeAdmins = values.slice(1).filter(function(row) {
-        return String(row[map.Role]) === APP_CONFIG.ROLES.ADMIN &&
-          String(row[map.Status]) === APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
+        return normalizeRole_(row[map.Role]) === APP_CONFIG.ROLES.ADMIN &&
+          normalizeStatus_(row[map.Status]) === APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
       }).length;
 
       if (activeAdmins <= 1) {
@@ -417,28 +456,24 @@ function setUserStatus_(actor, targetUserId, newStatus) {
       }
     }
 
-    sheet.getRange(target.rowNumber, map.Status + 1)
-      .setValue(status);
+    sheet.getRange(target.rowNumber, map.Status + 1).setValue(status);
+    sheet.getRange(target.rowNumber, map.Updated_At + 1).setValue(new Date());
 
-    sheet.getRange(target.rowNumber, map.Updated_At + 1)
-      .setValue(new Date());
-
+    if (status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
+      revokeUserSessionsUnlocked_(target.userId);
+    }
   } finally {
     lock.releaseLock();
   }
 
   writeAuditLog_(
-    currentActor.userId,
-    currentActor.role,
-    "CHANGE_USER_STATUS",
-    "USER",
-    targetUserId,
-    { employeeId: target.employeeId, status: status }
+    currentActor.userId, currentActor.role, "CHANGE_USER_STATUS", "USER",
+    target.userId, { employeeId: target.employeeId, status: status }
   );
 
   return {
     ok: true,
-    userId: targetUserId,
+    userId: target.userId,
     status: status
   };
 }
