@@ -3,7 +3,51 @@
  *
  * Firebase owns authentication credentials.
  * Google Sheets owns STIKI account authorization and employee linkage.
+ *
+ * New User_ID values use the sequential STIKI-#### format.
+ * The ID generator must be called while holding the script lock.
  */
+
+/**
+ * Returns the next available STIKI-#### identifier.
+ *
+ * IMPORTANT: Call only while holding LockService.getScriptLock().
+ * Scans the authoritative Users.User_ID column and chooses the next
+ * number above the current maximum. Existing IDs are never reassigned.
+ */
+function getNextStikiUserIdUnlocked_() {
+  const sheet = getUsersSheet_();
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["User_ID"]);
+
+  const lastRow = sheet.getLastRow();
+  let maxNumber = 0;
+
+  if (lastRow >= 2) {
+    const values = sheet
+      .getRange(2, map.User_ID + 1, lastRow - 1, 1)
+      .getDisplayValues();
+
+    values.forEach(function (row) {
+      const userId = String(row[0] || "").trim();
+      const match = userId.match(/^STIKI-(\d+)$/i);
+
+      if (match) {
+        const number = Number(match[1]);
+        if (Number.isSafeInteger(number) && number > maxNumber) {
+          maxNumber = number;
+        }
+      }
+    });
+  }
+
+  const nextNumber = maxNumber + 1;
+  if (!Number.isSafeInteger(nextNumber)) {
+    throw new Error("Unable to generate the next STIKI User ID.");
+  }
+
+  return "STIKI-" + String(nextNumber).padStart(4, "0");
+}
 
 function createFirebaseLinkedUserAccount_(actor, data) {
   if (!data) throw new Error("Account information is required.");
@@ -63,7 +107,8 @@ function createFirebaseLinkedUserAccount_(actor, data) {
         throw new Error("The employee email changed during provisioning. Please retry.");
       }
 
-      newUserId = "USR-" + Utilities.getUuid();
+      // Generate the ID inside the same lock that protects the append.
+      newUserId = getNextStikiUserIdUnlocked_();
       const row = new Array(usersSheet.getLastColumn()).fill("");
 
       row[usersMap.User_ID] = newUserId;
