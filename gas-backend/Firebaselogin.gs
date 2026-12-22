@@ -33,9 +33,8 @@ function firebaseLogin_(idToken) {
   const employeesMap = getHeaderMap_(employeesSheet);
 
   const requiredEmployeeColumns = [
-    "Employee_ID",
-    "Email",
-    "Status"
+    "Employee_ID", "First_Name", "Middle_Name", "Last_Name",
+    "Email", "Status", "Position_ID"
   ];
 
   requireColumns_(employeesMap, requiredEmployeeColumns);
@@ -154,6 +153,15 @@ function firebaseLogin_(idToken) {
 
     const employee = employeeMatches[0];
 
+    const fullName = [
+      employee[employeesMap.First_Name],
+      employee[employeesMap.Middle_Name],
+      employee[employeesMap.Last_Name]
+    ].map(value => String(value || "").trim()).filter(Boolean).join(" ");
+
+    const positionId = String(employee[employeesMap.Position_ID] || "").trim();
+    const positionTitle = getPositionTitle_(positionId);
+
     const employeeEmail = String(
       employee[employeesMap.Email] || ""
     ).trim().toLowerCase();
@@ -194,6 +202,10 @@ function firebaseLogin_(idToken) {
     user = {
       userId: userId,
       employeeId: employeeId,
+      name: fullName || employeeId,
+      fullName: fullName || employeeId,
+      positionId: positionId,
+      positionTitle: positionTitle,
       role: role,
       mustChangePassword: mustChangePassword
     };
@@ -223,4 +235,30 @@ function firebaseLogin_(idToken) {
     expiresAt: session.expiresAt,
     user: user
   };
+}
+
+
+/**
+ * Resolves an employee Position_ID to its human-readable Position_Title.
+ * Returns an empty string when no position is assigned or found.
+ */
+function getPositionTitle_(positionId) {
+  const target = String(positionId || "").trim();
+  if (!target) return "";
+
+  const sheet = getSheet_(APP_CONFIG.SHEETS.POSITIONS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Position_ID", "Position_Title"]);
+
+  const values = sheet.getDataRange().getValues();
+  const matches = [];
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][map.Position_ID] || "").trim() === target) {
+      matches.push(String(values[i][map.Position_Title] || "").trim());
+    }
+  }
+  if (matches.length > 1) {
+    throw new Error("Duplicate Position_ID records detected. Please resolve the Positions sheet.");
+  }
+  return matches.length ? matches[0] : "";
 }
