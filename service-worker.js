@@ -4,7 +4,7 @@ const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
-  "./app.js?v=20261223-2",
+  "./app.js?v=20261223-3",
   "./manifest.webmanifest"
 ];
 
