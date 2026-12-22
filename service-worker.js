@@ -1,5 +1,4 @@
-
-const CACHE_NAME = "stiki-payroll-shell-v4";
+const CACHE_NAME = "stiki-payroll-shell-v5";
 
 const APP_SHELL = [
   "./",
