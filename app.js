@@ -211,7 +211,7 @@ function renderPage(page) {
   } else if (page === "profile") {
     $("page-content").innerHTML = `
       <section class="content-card profile-card"><div class="profile-avatar large">${escapeHtml(initials(name))}</div><div><p class="eyebrow">ACCOUNT DETAILS</p><h2>${escapeHtml(name)}</h2><span class="role-pill">${escapeHtml(role)}</span></div></section>
-      <section class="content-card"><h3>Personal information</h3><div class="detail-grid"><div><small>STIKI User ID</small><strong>${escapeHtml(userId)}</strong></div><div><small>Employee ID</small><strong>${escapeHtml(employeeId)}</strong></div><div><small>Access role</small><strong>${escapeHtml(role)}</strong></div><div><small>Session</small><strong>Active in this browser tab</strong></div></div></section>`;
+      <section class="content-card"><h3>Personal information</h3><div class="detail-grid"><div><small>STIKI User ID</small><strong>${escapeHtml(userId)}</strong></div><div><small>Employee ID</small><strong>${escapeHtml(employeeId)}</strong></div><div><small>Position title</small><strong>${escapeHtml(activeUser?.positionTitle || "Not assigned")}</strong></div><div><small>Access role</small><strong>${escapeHtml(role)}</strong></div><div><small>Session</small><strong>Active in this browser tab</strong></div></div></section>`;
   } else if (page === "accounts") {
     renderAccountsPage().catch(error => {
       $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open User Accounts.") + '</p></section>';
@@ -239,7 +239,7 @@ function showDashboard(user) {
   $("sidebar-role").textContent = role;
   $("profile-initials").textContent = initials(name);
   $("topbar-user-name").textContent = name;
-  $("topbar-user-role").textContent = role;
+  $("topbar-user-role").textContent = user?.positionTitle || role;
   renderNavigation(role);
   renderPage("overview");
 }
