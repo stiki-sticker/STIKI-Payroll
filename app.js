@@ -51,6 +51,42 @@ function friendlyAuthError(error) {
   return messages[code] || "We couldn't complete that request. Please try again or contact STIKI HR.";
 }
 
+async function callPayrollApi(payload) {
+  const response = await fetch(API_URL, {
+    method: "POST",
+    redirect: "follow",
+    headers: { "Content-Type": "text/plain;charset=utf-8" },
+    body: JSON.stringify(payload),
+    cache: "no-store"
+  });
+  if (!response.ok) throw new Error("Payroll service returned HTTP " + response.status);
+  const result = await response.json();
+  if (!result || result.ok !== true) {
+    const error = new Error(result && result.error ? result.error : "Payroll authorization failed.");
+    error.apiError = true;
+    throw error;
+  }
+  return result;
+}
+
+async function authenticateWithPayroll(firebaseUser) {
+  const idToken = await firebaseUser.getIdToken();
+  try {
+    return await callPayrollApi({ action: "firebaseLogin", idToken });
+  } catch (error) {
+    // The backend remains the authority: its one-time bootstrap independently
+    // verifies the Firebase UID, email, verification state, and bootstrap flag.
+    if (
+      error.apiError &&
+      error.message === "STIKI account authorization is unavailable." &&
+      firebaseUser.uid === "cCm1y7MWQZS4mD7I5McOlmdpfNG2"
+    ) {
+      return await callPayrollApi({ action: "developerBootstrap", idToken });
+    }
+    throw error;
+  }
+}
+
 if (form) {
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
@@ -70,13 +106,27 @@ if (form) {
         await sendEmailVerification(credential.user);
         await signOut(auth);
         showMessage("Your email is not verified yet. We've sent a verification link. Check your inbox and spam folder, then return here to sign in.", "success");
-      } else {
-        showMessage("Email verified. Authentication succeeded. Payroll access will be enabled after administrator account authorization is configured.", "success");
-        await signOut(auth);
+        return;
       }
+
+      const payrollSession = await authenticateWithPayroll(credential.user);
+      sessionStorage.setItem("stiki.session.token", payrollSession.token);
+      sessionStorage.setItem("stiki.session.expiresAt", payrollSession.expiresAt);
+      sessionStorage.setItem("stiki.session.user", JSON.stringify(payrollSession.user || {}));
+
+      const displayName = payrollSession.user && payrollSession.user.role
+        ? payrollSession.user.role
+        : "authorized user";
+      showMessage("STIKI access granted. Signed in as " + displayName + ". Your session is active for this browser tab. The dashboard is not yet connected.", "success");
     } catch (error) {
-      showMessage(friendlyAuthError(error), "error");
-      console.warn("STIKI sign-in:", error.code || error.message);
+      if (error.code) {
+        showMessage(friendlyAuthError(error), "error");
+        console.warn("STIKI sign-in:", error.code || error.message);
+      } else {
+        showMessage(error.message || "Payroll authorization could not be completed. Please try again or contact the administrator.", "error");
+        console.warn("STIKI Payroll authorization:", error);
+      }
+      await signOut(auth).catch(() => {});
     } finally {
       signInButton.disabled = false;
       signInButton.textContent = "Sign in";
