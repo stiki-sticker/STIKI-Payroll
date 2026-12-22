@@ -110,9 +110,15 @@ function publicUserContext_(user) {
     throw new Error("Authenticated user context is unavailable.");
   }
 
+  const profile = getEmployeeProfile_(user.employeeId);
+
   return {
     userId: String(user.userId || ""),
     employeeId: String(user.employeeId || ""),
+    name: profile.name,
+    fullName: profile.name,
+    positionId: profile.positionId,
+    positionTitle: profile.positionTitle,
     role: String(user.role || "").trim().toUpperCase(),
     mustChangePassword: user.mustChangePassword === true
   };
@@ -122,4 +128,29 @@ function jsonResponse_(data) {
   return ContentService
     .createTextOutput(JSON.stringify(data))
     .setMimeType(ContentService.MimeType.JSON);
+}
+
+
+/** Returns safe employee profile fields for an authenticated session. */
+function getEmployeeProfile_(employeeId) {
+  const target = String(employeeId || "").trim();
+  if (!target) return { name: "", positionId: "", positionTitle: "" };
+
+  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Employee_ID", "First_Name", "Middle_Name", "Last_Name", "Position_ID"]);
+
+  const values = sheet.getDataRange().getValues();
+  const matches = [];
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][map.Employee_ID] || "").trim() === target) matches.push(values[i]);
+  }
+  if (matches.length > 1) throw new Error("Duplicate Employee_ID records detected.");
+  if (!matches.length) return { name: "", positionId: "", positionTitle: "" };
+
+  const row = matches[0];
+  const name = [row[map.First_Name], row[map.Middle_Name], row[map.Last_Name]]
+    .map(value => String(value || "").trim()).filter(Boolean).join(" ");
+  const positionId = String(row[map.Position_ID] || "").trim();
+  return { name: name, positionId: positionId, positionTitle: getPositionTitle_(positionId) };
 }
