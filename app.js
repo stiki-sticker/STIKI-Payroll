@@ -19,7 +19,7 @@ const firebaseApp = initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
 window.stikiAuth = { auth, onAuthStateChanged, signInWithEmailAndPassword, signOut, sendPasswordResetEmail, sendEmailVerification, reload };
 
-const API_URL = "https://script.google.com/macros/s/AKfycbyL5ocUIUwu3XK2qrzTLIaPMjZozDVheTtaq8bzMVPBROPHtX7Nn0Sh45kSXeuWe1U/exec";
+const API_URL = "https://script.google.com/macros/s/AKfycbyptFIYQSuYVWKQS7hWQ1mjQ9u5-uH5G4BFxVsxnQ/dev";
 const $ = (id) => document.getElementById(id);
 const form = $("login-form");
 const emailInput = $("email");
