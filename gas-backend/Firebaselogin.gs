@@ -89,12 +89,21 @@ function firebaseLogin_(idToken) {
 
     if (
       storedEmail !== identity.email ||
-      !storedVerified ||
+      identity.emailVerified !== true ||
       status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE
     ) {
       throw new Error(
         "STIKI account authorization is unavailable."
       );
+    }
+
+    // Firebase is authoritative for email verification. Synchronize the
+    // verified state into the STIKI Users sheet after token verification.
+    if (!storedVerified) {
+      usersSheet.getRange(
+        match.rowNumber,
+        usersMap.Email_Verified + 1
+      ).setValue(true);
     }
 
     // 5. Validate account identifiers and role.
