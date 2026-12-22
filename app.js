@@ -183,6 +183,70 @@ async function renderAccountsPage() {
   await loadAccounts();
 }
 
+
+async function renderEmployeesPage() {
+  const session = readSession();
+  const container = $("page-content");
+  container.innerHTML =
+    '<section class="content-card"><div class="section-heading"><div><h2>Employee directory</h2><p>Employee information from the STIKI database.</p></div>' +
+    '<button class="secondary-button" id="refresh-employees" type="button">Refresh</button></div>' +
+    '<p id="employees-message" class="auth-message" role="status" hidden></p>' +
+    '<div id="employees-list">Loading employees…</div></section>';
+
+  const list = $("employees-list");
+  const message = $("employees-message");
+
+  async function loadEmployees() {
+    list.textContent = "Loading employees…";
+    message.hidden = true;
+
+    try {
+      const result = await callPayrollApi({
+        action: "listEmployees",
+        sessionToken: session.token
+      });
+
+      const employees = Array.isArray(result.employees)
+        ? result.employees
+        : [];
+
+      if (!employees.length) {
+        list.innerHTML = '<p>No employee records were found.</p>';
+        return;
+      }
+
+      list.innerHTML =
+        '<div style="overflow-x:auto"><table class="data-table" style="width:100%;border-collapse:collapse">' +
+        '<thead><tr><th style="text-align:left;padding:12px">Employee</th>' +
+        '<th style="text-align:left;padding:12px">Department</th>' +
+        '<th style="text-align:left;padding:12px">Position</th>' +
+        '<th style="text-align:left;padding:12px">Employment type</th>' +
+        '<th style="text-align:left;padding:12px">Hire date</th>' +
+        '<th style="text-align:left;padding:12px">Status</th></tr></thead><tbody>' +
+        employees.map(employee =>
+          '<tr>' +
+          '<td style="padding:12px"><strong>' + escapeHtml(employee.fullName || "Unnamed employee") +
+          '</strong><br><small>' + escapeHtml(employee.employeeId || "") + '</small></td>' +
+          '<td style="padding:12px">' + escapeHtml(employee.departmentName || "—") + '</td>' +
+          '<td style="padding:12px">' + escapeHtml(employee.positionTitle || "—") + '</td>' +
+          '<td style="padding:12px">' + escapeHtml(employee.employmentType || "—") + '</td>' +
+          '<td style="padding:12px">' + escapeHtml(employee.hireDate || "—") + '</td>' +
+          '<td style="padding:12px">' + escapeHtml(employee.status || "—") + '</td>' +
+          '</tr>'
+        ).join("") +
+        '</tbody></table></div>';
+    } catch (error) {
+      list.innerHTML = "";
+      message.textContent = error.message || "Could not load employees.";
+      message.className = "auth-message error";
+      message.hidden = false;
+    }
+  }
+
+  $("refresh-employees").addEventListener("click", loadEmployees);
+  await loadEmployees();
+}
+
 function renderPage(page) {
   const allowed = menuItems.find(item => item.id === page && item.roles.includes(roleOf(activeUser)));
   if (!allowed) page = "overview";
@@ -212,6 +276,10 @@ function renderPage(page) {
     $("page-content").innerHTML = `
       <section class="content-card profile-card"><div class="profile-avatar large">${escapeHtml(initials(name))}</div><div><p class="eyebrow">ACCOUNT DETAILS</p><h2>${escapeHtml(name)}</h2><span class="role-pill">${escapeHtml(role)}</span></div></section>
       <section class="content-card"><h3>Personal information</h3><div class="detail-grid"><div><small>STIKI User ID</small><strong>${escapeHtml(userId)}</strong></div><div><small>Employee ID</small><strong>${escapeHtml(employeeId)}</strong></div><div><small>Position title</small><strong>${escapeHtml(activeUser?.positionTitle || "Not assigned")}</strong></div><div><small>Access role</small><strong>${escapeHtml(role)}</strong></div><div><small>Session</small><strong>Active in this browser tab</strong></div></div></section>`;
+  } else if (page === "employees") {
+    renderEmployeesPage().catch(error => {
+      $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open Employees.") + '</p></section>';
+    });
   } else if (page === "accounts") {
     renderAccountsPage().catch(error => {
       $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open User Accounts.") + '</p></section>';
