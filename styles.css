@@ -87,3 +87,7 @@
  .quick-grid{grid-template-columns:1fr 1fr}
  .quick-card{padding:12px}
 }
+
+
+/* User Accounts module */
+.account-create-form{display:grid;gap:10px;max-width:520px;margin-top:20px}.account-create-form label{font-size:12px;font-weight:700;color:#475569}.account-create-form input,.account-create-form select{width:100%;min-height:44px;border:1px solid #dbe2ec;border-radius:9px;padding:10px 12px;background:#fff;color:#172033}.account-create-form .primary-button{margin-top:8px;max-width:100%}.form-help,.muted-copy{font-size:12px;line-height:1.6;color:#64748b}.account-list{display:grid;gap:10px;margin-top:16px}.account-row{display:flex;align-items:center;justify-content:space-between;gap:18px;padding:16px;border:1px solid #e6eaf1;border-radius:12px;background:#fff}.account-main{display:grid;gap:5px;min-width:0}.account-main strong{font-size:14px}.account-main span{font-size:12px;font-weight:700;color:#475569}.account-main small{font-size:11px;color:#64748b;overflow-wrap:anywhere}.account-actions{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}.secondary-button{border:1px solid #dbe2ec;border-radius:8px;background:#fff;color:#334155;padding:9px 12px;font-size:12px;font-weight:700}.secondary-button:hover{background:#f8fafc}.secondary-button:disabled{opacity:.55;cursor:wait}.auth-message.error{color:#b42318}.auth-message.success{color:#067647}@media(max-width:700px){.account-row{align-items:flex-start;flex-direction:column}.account-actions{justify-content:flex-start}.account-actions button{flex:1}}
