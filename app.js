@@ -161,6 +161,76 @@ function renderNavigation(role) {
     return '<div class="nav-group"><p class="nav-label">' + group + '</p>' + links + '</div>';
   }).join("");
 }
+async function renderAccountsPage() {
+  const session = readSession();
+  const role = roleOf(activeUser);
+  const roleOptions = role === "DEVELOPER"
+    ? '<option value="EMPLOYEE">Employee</option><option value="ADMIN">Administrator</option>'
+    : '<option value="EMPLOYEE">Employee</option>';
+  $("page-content").innerHTML =
+    '<section class="content-card"><h2>Create user account</h2><p>Link an existing employee to a Firebase sign-in identity.</p>' +
+    '<form id="create-account-form"><label for="account-employee-id">Employee ID</label>' +
+    '<input id="account-employee-id" name="employeeId" required placeholder="Existing Employee ID">' +
+    '<label for="account-role">Access role</label><select id="account-role">' + roleOptions + '</select>' +
+    '<button class="primary-button" type="submit">Create account and send setup emails</button>' +
+    '<p class="form-help">The employee must exist, be active, and have a valid email address.</p></form>' +
+    '<p id="account-action-message" class="auth-message" role="status" hidden></p></section>' +
+    '<section class="content-card"><div class="section-heading"><div><h2>Existing accounts</h2><p>Account access is enforced by the backend.</p></div>' +
+    '<button class="secondary-button" id="refresh-accounts" type="button">Refresh</button></div><div id="accounts-list">Loading accounts…</div></section>';
+  async function loadAccounts() {
+    const list = $("accounts-list");
+    list.textContent = "Loading accounts…";
+    try {
+      const result = await callPayrollApi({ action: "listUserAccounts", sessionToken: session.token });
+      const accounts = Array.isArray(result.accounts) ? result.accounts : [];
+      if (!accounts.length) { list.textContent = "No accounts are available for your access level."; return; }
+      list.innerHTML = '<div class="account-list">' + accounts.map(account => {
+        const status = String(account.status || "").toUpperCase();
+        const active = status === "ACTIVE";
+        const userId = escapeHtml(account.userId || "");
+        const own = account.userId === activeUser?.userId;
+        const actions = own ? "" :
+          '<div class="account-actions"><button class="secondary-button" type="button" data-account-action="reset" data-user-id="' + userId + '">Send password reset</button>' +
+          '<button class="secondary-button" type="button" data-account-action="status" data-status="' + (active ? "INACTIVE" : "ACTIVE") + '" data-user-id="' + userId + '">' + (active ? "Deactivate" : "Activate") + '</button></div>';
+        return '<article class="account-row"><div class="account-main"><strong>' + escapeHtml(account.employeeId || "No employee ID") +
+          '</strong><span>' + escapeHtml(account.role || "UNKNOWN") + ' · ' + escapeHtml(status || "UNKNOWN") +
+          '</span><small>Created: ' + escapeHtml(account.createdAt || "—") + ' · Last login: ' + escapeHtml(account.lastLoginAt || "—") +
+          '</small></div>' + actions + '</article>';
+      }).join("") + '</div>';
+    } catch (error) {
+      list.innerHTML = '<p class="auth-message error">' + escapeHtml(error.message || "Could not load accounts.") + '</p>';
+    }
+  }
+  $("create-account-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    const note = $("account-action-message");
+    button.disabled = true;
+    button.textContent = "Creating account…";
+    note.hidden = true;
+    try {
+      const result = await callPayrollApi({
+        action: "createUserAccount", sessionToken: session.token,
+        employeeId: $("account-employee-id").value.trim(), role: $("account-role").value
+      });
+      note.textContent = "Account created. Firebase verification and password-setup emails were sent to " + result.email + ".";
+      note.className = "auth-message success";
+      note.hidden = false;
+      event.currentTarget.reset();
+      await loadAccounts();
+    } catch (error) {
+      note.textContent = error.message || "Account creation failed.";
+      note.className = "auth-message error";
+      note.hidden = false;
+    } finally {
+      button.disabled = false;
+      button.textContent = "Create account and send setup emails";
+    }
+  });
+  $("refresh-accounts").addEventListener("click", loadAccounts);
+  await loadAccounts();
+}
+
 function renderPage(page) {
   const allowed = menuItems.find(item => item.id === page && item.roles.includes(roleOf(activeUser)));
   if (!allowed) page = "overview";
@@ -190,7 +260,11 @@ function renderPage(page) {
     $("page-content").innerHTML = `
       <section class="content-card profile-card"><div class="profile-avatar large">${escapeHtml(initials(name))}</div><div><p class="eyebrow">ACCOUNT DETAILS</p><h2>${escapeHtml(name)}</h2><span class="role-pill">${escapeHtml(role)}</span></div></section>
       <section class="content-card"><h3>Personal information</h3><div class="detail-grid"><div><small>Email address</small><strong>${escapeHtml(email)}</strong></div><div><small>Employee ID</small><strong>${escapeHtml(employeeId)}</strong></div><div><small>Access role</small><strong>${escapeHtml(role)}</strong></div><div><small>Session</small><strong>Active in this browser tab</strong></div></div></section>`;
-  } else {
+  } else if (page === "accounts") {
+    renderAccountsPage().catch(error => {
+      $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open User Accounts.") + '</p></section>';
+    });
+  } else { {
     $("page-content").innerHTML = `
       <section class="module-placeholder"><div class="module-placeholder-icon">${allowed.icon}</div><p class="eyebrow">STIKI WORKSPACE MODULE</p><h2>${escapeHtml(heading)}</h2><p>${escapeHtml(description)} The dashboard navigation and role visibility are ready; this module's data workflows will be connected in the next implementation phase.</p><span class="status-chip"><i></i> Module foundation</span></section>`;
   }
@@ -228,9 +302,31 @@ $("sidebar-nav").addEventListener("click", event => {
   const button = event.target.closest("[data-page]");
   if (button) renderPage(button.dataset.page);
 });
-$("page-content").addEventListener("click", event => {
-  const button = event.target.closest("[data-page]");
-  if (button) renderPage(button.dataset.page);
+$("page-content").addEventListener("click", async event => {
+  const pageButton = event.target.closest("[data-page]");
+  if (pageButton) { renderPage(pageButton.dataset.page); return; }
+  const button = event.target.closest("[data-account-action]");
+  if (!button) return;
+  const targetUserId = button.dataset.userId;
+  if (!targetUserId) return;
+  let payload;
+  if (button.dataset.accountAction === "reset") {
+    if (!confirm("Send a Firebase password-reset email and revoke this user's STIKI sessions?")) return;
+    payload = { action: "resetUserPassword", targetUserId: targetUserId };
+  } else if (button.dataset.accountAction === "status") {
+    const status = button.dataset.status;
+    if (!confirm((status === "ACTIVE" ? "Activate" : "Deactivate") + " this account?")) return;
+    payload = { action: "setUserStatus", targetUserId: targetUserId, status: status };
+  } else return;
+  button.disabled = true;
+  try {
+    payload.sessionToken = readSession().token;
+    await callPayrollApi(payload);
+    await renderAccountsPage();
+  } catch (error) {
+    alert(error.message || "The account action could not be completed.");
+    button.disabled = false;
+  }
 });
 $("mobile-menu-button").addEventListener("click", () => $("app-shell").classList.toggle("sidebar-open"));
 $("sidebar-scrim").addEventListener("click", () => $("app-shell").classList.remove("sidebar-open"));
