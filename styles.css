@@ -5,3 +5,85 @@
 @media(max-width:900px){.sidebar{width:230px}.main-area{width:calc(100% - 230px);margin-left:230px}.workspace-topbar{padding:0 24px}.page-wrap{padding:30px 24px}.quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:680px){.login-shell{grid-template-columns:1fr;gap:35px;max-width:480px;padding-top:42px;padding-bottom:42px}.login-intro h1{font-size:46px}.intro{margin:14px 0 20px}.login-card{padding:27px}.login-footer{max-width:480px}.sidebar{transform:translateX(-100%);transition:transform .2s ease;width:260px;box-shadow:12px 0 35px #15213b12}.app-shell.sidebar-open .sidebar{transform:translateX(0)}.sidebar-scrim{position:fixed;inset:0;border:0;background:#14213d66;z-index:20}.app-shell.sidebar-open .sidebar-scrim{display:block}.main-area{width:100%;margin-left:0}.workspace-topbar{height:62px;padding:0 16px}.mobile-menu-button{display:block;margin-right:10px}.topbar-left{display:flex;align-items:center}.topbar-user-copy{display:none}.page-wrap{padding:25px 16px}.page-heading{align-items:flex-start}.page-heading h1{font-size:24px}.welcome-panel{padding:23px;min-height:170px}.welcome-art{min-width:85px}.welcome-art b{font-size:16px}.welcome-panel h2{font-size:21px}.welcome-panel p:not(.eyebrow){max-width:290px}.quick-grid{gap:9px}.quick-card{min-height:118px;padding:13px}.detail-grid{grid-template-columns:1fr}.date-label{font-size:8px}.module-placeholder{min-height:270px;padding:25px}}
 @media(max-width:390px){.welcome-art{display:none}.quick-grid{grid-template-columns:1fr 1fr}.quick-card strong{font-size:10px}}
+
+
+/* STIKI UI scale pass: improve readability on desktop and mobile. */
+:root{font-size:16px}
+.sidebar{width:286px;padding:27px 19px 18px}
+.main-area{width:calc(100% - 286px);margin-left:286px}
+.sidebar-brand{font-size:19px;gap:13px}
+.brand-mark{width:40px;height:40px;font-size:17px}
+.workspace-switch{padding:14px;gap:12px;margin-bottom:24px}
+.workspace-avatar{width:36px;height:36px;font-size:14px}
+.workspace-switch strong{font-size:13px}
+.workspace-switch small{font-size:11px}
+.nav-group{margin-bottom:23px}
+.nav-label{font-size:10px;letter-spacing:1.25px;margin-bottom:9px}
+.nav-link{gap:14px;padding:13px 12px;font-size:13px;margin:3px 0;border-radius:9px}
+.nav-icon{width:21px;font-size:18px}
+.sidebar-user{gap:12px;padding:7px 5px 14px}
+.profile-avatar{width:40px;height:40px;flex-basis:40px;font-size:13px}
+.user-copy strong{font-size:12px}
+.user-copy small{font-size:10px}
+.sign-out-button{font-size:13px;padding:11px 8px}
+.workspace-topbar{height:78px;padding:0 44px}
+.breadcrumbs{font-size:13px}
+.top-avatar{width:38px;height:38px}
+.topbar-user-copy strong{font-size:13px}
+.topbar-user-copy small{font-size:10px}
+.page-wrap{max-width:1390px;padding:42px 44px 28px}
+.page-heading h1{font-size:32px}
+.page-heading>div>p:last-child{font-size:14px}
+.page-heading .eyebrow{font-size:11px}
+.date-label{font-size:11px;padding:10px 13px}
+.welcome-panel{min-height:220px;padding:36px 40px;border-radius:17px}
+.welcome-panel .eyebrow{font-size:11px}
+.welcome-panel h2{font-size:30px}
+.welcome-panel p:not(.eyebrow){font-size:14px;max-width:570px}
+.welcome-art span{font-size:12px}
+.welcome-art b{font-size:27px}
+.section-heading{margin:34px 0 16px}
+.section-heading h2{font-size:18px}
+.section-heading p{font-size:12px}
+.quick-grid{gap:16px}
+.quick-card{min-height:150px;padding:20px;border-radius:14px}
+.quick-icon{width:38px;height:38px;font-size:19px;margin-bottom:15px}
+.quick-card strong{font-size:14px}
+.quick-card small{font-size:11px;margin-top:9px}
+.info-panel{gap:14px;padding:19px;margin-top:24px;border-radius:13px}
+.info-symbol{width:28px;height:28px;flex-basis:28px;font-size:14px}
+.info-panel strong{font-size:12px}
+.info-panel p{font-size:12px}
+.workspace-footer{font-size:11px;padding-top:36px}
+.content-card{padding:26px}
+.content-card h3{font-size:15px}
+.detail-grid small{font-size:11px}
+.detail-grid strong{font-size:13px}
+.module-placeholder h2{font-size:24px}
+.module-placeholder>p:not(.eyebrow){font-size:13px}
+.status-chip{font-size:11px}
+@media(max-width:900px){
+ .sidebar{width:260px}
+ .main-area{width:calc(100% - 260px);margin-left:260px}
+ .workspace-topbar{padding:0 25px}
+ .page-wrap{padding:34px 25px}
+ .quick-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:680px){
+ .sidebar{width:285px}
+ .main-area{width:100%;margin-left:0}
+ .workspace-topbar{height:68px;padding:0 17px}
+ .page-wrap{padding:28px 17px}
+ .page-heading h1{font-size:27px}
+ .welcome-panel{padding:26px;min-height:190px}
+ .welcome-panel h2{font-size:24px}
+ .welcome-panel p:not(.eyebrow){font-size:13px}
+ .quick-grid{gap:11px}
+ .quick-card{min-height:135px;padding:15px}
+ .quick-card strong{font-size:12px}
+ .quick-card small{font-size:10px}
+}
+@media(max-width:390px){
+ .quick-grid{grid-template-columns:1fr 1fr}
+ .quick-card{padding:12px}
+}
