@@ -4,41 +4,69 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#172554">
-  <meta name="description" content="STIKI Payroll employee and payroll portal.">
-  <title>Sign in · STIKI Payroll</title>
+  <meta name="description" content="STIKI Payroll employee and payroll workspace.">
+  <title>STIKI Payroll · Workspace</title>
   <link rel="manifest" href="./manifest.webmanifest">
   <link rel="stylesheet" href="./styles.css">
 </head>
 <body>
-  <header class="topbar">
-    <a class="brand" href="./" aria-label="STIKI Payroll home"><span class="brand-mark">S</span><span>STIKI <b>Payroll</b></span></a>
-    <span class="environment">EMPLOYEE PORTAL</span>
-  </header>
-  <main class="login-shell">
-    <section class="login-intro">
-      <p class="eyebrow">STIKI HR · PAYROLL MANAGEMENT</p>
-      <h1>Your work,<br>in one place.</h1>
-      <p class="intro">Sign in to access the STIKI Payroll workspace. Your account must have a verified email address.</p>
-      <div class="status-card backend-card" aria-live="polite">
-        <span class="status-dot" id="status-dot"></span>
-        <div><strong id="system-status">Checking backend…</strong><small id="system-detail">Connecting to Google Apps Script</small></div>
-      </div>
-    </section>
-    <section class="login-card" aria-labelledby="login-title">
-      <div class="card-heading"><p class="eyebrow">SECURE ACCESS</p><h2 id="login-title">Welcome back</h2><p>Enter your account credentials to continue.</p></div>
-      <form id="login-form" novalidate>
-        <label for="email">Email address</label>
-        <input id="email" name="email" type="email" autocomplete="username" placeholder="you@company.com" required>
-        <label for="password">Password</label>
-        <input id="password" name="password" type="password" autocomplete="current-password" minlength="6" maxlength="12" placeholder="Enter your password" required>
-        <button class="primary-button" id="sign-in-button" type="submit">Sign in</button>
-      </form>
-      <button class="text-button" id="forgot-password" type="button">Forgot password?</button>
-      <div id="auth-message" class="auth-message" role="status" aria-live="polite" hidden></div>
-      <div class="security-note"><span aria-hidden="true">▣</span><p>Access is restricted to authorized STIKI employees. Never share your password.</p></div>
-    </section>
-  </main>
-  <footer class="login-footer">STIKI Payroll <span>·</span> Secure employee access</footer>
+  <div id="login-view">
+    <header class="topbar">
+      <a class="brand" href="./" aria-label="STIKI Payroll home"><span class="brand-mark">S</span><span>STIKI <b>Payroll</b></span></a>
+      <span class="environment">SECURE WORKSPACE</span>
+    </header>
+    <main class="login-shell">
+      <section class="login-intro">
+        <p class="eyebrow">STIKI HR · PAYROLL MANAGEMENT</p>
+        <h1>Your work,<br>in one place.</h1>
+        <p class="intro">Sign in to access the STIKI Payroll workspace. Your account must have a verified email address.</p>
+        <div class="status-card backend-card" aria-live="polite">
+          <span class="status-dot" id="status-dot"></span>
+          <div><strong id="system-status">Checking backend…</strong><small id="system-detail">Connecting to Google Apps Script</small></div>
+        </div>
+      </section>
+      <section class="login-card" aria-labelledby="login-title">
+        <div class="card-heading"><p class="eyebrow">SECURE ACCESS</p><h2 id="login-title">Welcome back</h2><p>Enter your account credentials to continue.</p></div>
+        <form id="login-form" novalidate>
+          <label for="email">Email address</label>
+          <input id="email" name="email" type="email" autocomplete="username" placeholder="you@company.com" required>
+          <label for="password">Password</label>
+          <input id="password" name="password" type="password" autocomplete="current-password" minlength="6" maxlength="12" placeholder="Enter your password" required>
+          <button class="primary-button" id="sign-in-button" type="submit">Sign in</button>
+        </form>
+        <button class="text-button" id="forgot-password" type="button">Forgot password?</button>
+        <div id="auth-message" class="auth-message" role="status" aria-live="polite" hidden></div>
+        <div class="security-note"><span aria-hidden="true">▣</span><p>Access is restricted to authorized STIKI employees. Never share your password.</p></div>
+      </section>
+    </main>
+    <footer class="login-footer">STIKI Payroll <span>·</span> Secure employee access</footer>
+  </div>
+
+  <div id="dashboard-view" hidden>
+    <div class="app-shell" id="app-shell">
+      <aside class="sidebar" id="sidebar">
+        <a class="sidebar-brand" href="#" aria-label="STIKI Payroll"><span class="brand-mark">S</span><span>STIKI <b>Payroll</b></span></a>
+        <div class="workspace-switch"><span class="workspace-avatar">S</span><span><strong>STIKI Workspace</strong><small>Payroll & people</small></span><span class="switch-chevron">⌄</span></div>
+        <nav id="sidebar-nav" aria-label="Main navigation"></nav>
+        <div class="sidebar-bottom">
+          <div class="sidebar-user"><div class="profile-avatar" id="profile-initials">S</div><div class="user-copy"><strong id="sidebar-name">STIKI user</strong><small id="sidebar-role">EMPLOYEE</small></div></div>
+          <button class="sign-out-button" id="sign-out-button" type="button"><span>↪</span> Sign out</button>
+        </div>
+      </aside>
+      <button class="sidebar-scrim" id="sidebar-scrim" aria-label="Close navigation" type="button"></button>
+      <main class="main-area">
+        <header class="workspace-topbar">
+          <div class="topbar-left"><button class="mobile-menu-button" id="mobile-menu-button" type="button" aria-label="Open navigation">☰</button><div class="breadcrumbs">Workspace <span>/</span> <b id="breadcrumb-current">Overview</b></div></div>
+          <div class="topbar-account"><div class="topbar-user-copy"><strong id="topbar-user-name">STIKI user</strong><small id="topbar-user-role">EMPLOYEE</small></div><div class="profile-avatar top-avatar" id="topbar-avatar">S</div></div>
+        </header>
+        <div class="page-wrap">
+          <div class="page-heading"><div><p class="eyebrow">STIKI PAYROLL</p><h1 id="page-title">Overview</h1><p id="page-description">Your STIKI workspace at a glance.</p></div><span class="date-label" id="today-label">WORKSPACE</span></div>
+          <div id="page-content"></div>
+          <footer class="workspace-footer">STIKI Payroll <span>·</span> People, shifts & pay in one place</footer>
+        </div>
+      </main>
+    </div>
+  </div>
   <script type="module" src="./app.js"></script>
 </body>
 </html>
