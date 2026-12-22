@@ -478,7 +478,7 @@ async function restorePayrollSession() {
 }
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
-  window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(console.warn));
+  window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js?v=20261223-3").catch(console.warn));
 }
 checkBackend();
 restorePayrollSession();
