@@ -1,21 +1,12 @@
-
-// STIKI Payroll - Firebase Authentication foundation.
-// Firebase web config is public application configuration, not a server secret.
-
+// STIKI Payroll - Firebase Authentication
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
-
 import {
-  getAuth,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  signOut,
-  sendPasswordResetEmail,
-  sendEmailVerification,
-  reload
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  sendPasswordResetEmail, sendEmailVerification, reload
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 
 const firebaseConfig = {
-  apiKey: "YOUR_EXISTING_FIREBASE_API_KEY",
+  apiKey: "AIzaSyB9hhxwRPF7XTdIlcWxts32lBs13d8lYXs",
   authDomain: "stiki-payroll.firebaseapp.com",
   projectId: "stiki-payroll",
   storageBucket: "stiki-payroll.firebasestorage.app",
@@ -28,47 +19,101 @@ const firebaseApp = initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
 
 window.stikiAuth = {
-  auth,
-  onAuthStateChanged,
-  signInWithEmailAndPassword,
-  signOut,
-  sendPasswordResetEmail,
-  sendEmailVerification,
-  reload
+  auth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  sendPasswordResetEmail, sendEmailVerification, reload
 };
 
-// Keep the existing Apps Script health check.
 const API_URL = "https://script.google.com/macros/s/AKfycbyL5ocUIUwu3XK2qrzTLIaPMjZozDVheTtaq8bzMVPBROPHtX7Nn0Sh45kSXeuWe1U/exec";
+const form = document.getElementById("login-form");
+const emailInput = document.getElementById("email");
+const passwordInput = document.getElementById("password");
+const signInButton = document.getElementById("sign-in-button");
+const forgotButton = document.getElementById("forgot-password");
+const message = document.getElementById("auth-message");
+
+function showMessage(text, type = "") {
+  if (!message) return;
+  message.textContent = text;
+  message.className = "auth-message" + (type ? " " + type : "");
+  message.hidden = false;
+}
+function friendlyAuthError(error) {
+  const code = error && error.code;
+  const messages = {
+    "auth/invalid-email": "Please enter a valid email address.",
+    "auth/invalid-credential": "The email or password is incorrect.",
+    "auth/user-disabled": "This account is disabled. Please contact STIKI HR.",
+    "auth/too-many-requests": "Too many attempts. Please wait and try again later.",
+    "auth/network-request-failed": "Network error. Check your internet connection.",
+    "auth/email-already-in-use": "This email address is already registered.",
+    "auth/weak-password": "The password does not meet the required length."
+  };
+  return messages[code] || "We couldn't complete that request. Please try again or contact STIKI HR.";
+}
+
+if (form) {
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const email = emailInput.value.trim();
+    const password = passwordInput.value;
+    if (!email || !password) return showMessage("Enter your email address and password.", "error");
+    if (password.length < 6 || password.length > 12) {
+      return showMessage("Your password must be 6 to 12 characters.", "error");
+    }
+    signInButton.disabled = true;
+    signInButton.textContent = "Signing in…";
+    message.hidden = true;
+    try {
+      const credential = await signInWithEmailAndPassword(auth, email, password);
+      await reload(credential.user);
+      if (!credential.user.emailVerified) {
+        await sendEmailVerification(credential.user);
+        await signOut(auth);
+        showMessage("Your email is not verified yet. We've sent a verification link. Check your inbox and spam folder, then return here to sign in.", "success");
+      } else {
+        showMessage("Email verified. Authentication succeeded. Payroll access will be enabled after administrator account authorization is configured.", "success");
+        await signOut(auth);
+      }
+    } catch (error) {
+      showMessage(friendlyAuthError(error), "error");
+      console.warn("STIKI sign-in:", error.code || error.message);
+    } finally {
+      signInButton.disabled = false;
+      signInButton.textContent = "Sign in";
+    }
+  });
+}
+
+if (forgotButton) {
+  forgotButton.addEventListener("click", async () => {
+    const email = emailInput.value.trim();
+    if (!email) return showMessage("Enter your email address first, then select Forgot password.", "error");
+    forgotButton.disabled = true;
+    try {
+      await sendPasswordResetEmail(auth, email);
+      showMessage("If an account exists for that address, a password-reset email has been sent. Check your inbox and spam folder.", "success");
+    } catch (error) {
+      showMessage(friendlyAuthError(error), "error");
+      console.warn("STIKI password reset:", error.code || error.message);
+    } finally {
+      forgotButton.disabled = false;
+    }
+  });
+}
 
 async function checkBackend() {
   const status = document.getElementById("system-status");
   const detail = document.getElementById("system-detail");
   const dot = document.getElementById("status-dot");
-
   if (!status || !detail || !dot) return;
-
   try {
-    const response = await fetch(API_URL, {
-      method: "GET",
-      redirect: "follow",
-      cache: "no-store"
-    });
-
+    const response = await fetch(API_URL, { method: "GET", redirect: "follow", cache: "no-store" });
     if (!response.ok) throw new Error("HTTP " + response.status);
-
     const result = await response.json();
-
-    if (result.ok !== true || result.status !== "online") {
-      throw new Error("Unexpected health response");
-    }
-
+    if (result.ok !== true || result.status !== "online") throw new Error("Unexpected health response");
     status.textContent = "Backend online";
-    detail.textContent = result.databaseConfigured
-      ? "Google Sheets database configured"
-      : "Database configuration needed";
-
+    detail.textContent = result.databaseConfigured ? "Google Sheets database configured" : "Database configuration needed";
     dot.classList.add("online");
-
   } catch (error) {
     status.textContent = "Backend check unavailable";
     detail.textContent = "Browser connection or CORS needs verification";
@@ -79,17 +124,10 @@ async function checkBackend() {
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   window.addEventListener("load", () => {
-    navigator.serviceWorker
-      .register("./service-worker.js")
-      .catch(console.warn);
+    navigator.serviceWorker.register("./service-worker.js").catch(console.warn);
   });
 }
-
 onAuthStateChanged(auth, (user) => {
-  console.info(
-    "STIKI Firebase auth state:",
-    user ? "signed in" : "signed out"
-  );
+  console.info("STIKI Firebase auth state:", user ? "signed in" : "signed out");
 });
-
 checkBackend();
