@@ -5,6 +5,7 @@
  * Firebase-authenticated STIKI login.
  * Restricted one-time Developer bootstrap.
  * STIKI session validation and logout.
+ * Server-authorized account management.
  */
 
 function doGet() {
@@ -68,6 +69,15 @@ function doPost(e) {
 
     if (action === "logout") {
       return jsonResponse_(logoutUser_(body.sessionToken));
+    }
+
+    if ([
+      "listUserAccounts",
+      "createUserAccount",
+      "resetUserPassword",
+      "setUserStatus"
+    ].includes(action)) {
+      return jsonResponse_(handleAccountApiAction_(action, body));
     }
 
     return jsonResponse_({
