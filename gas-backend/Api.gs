@@ -1,10 +1,10 @@
-
 /**
  * STIKI Payroll - Web API
  *
  * Public health check.
  * Firebase-authenticated STIKI login.
  * Restricted one-time Developer bootstrap.
+ * STIKI session validation and logout.
  */
 
 function doGet() {
@@ -22,11 +22,9 @@ function doGet() {
     .setMimeType(ContentService.MimeType.JSON);
 }
 
-
 function doPost(e) {
   let body = {};
 
-  // Parse request.
   try {
     body = e && e.postData && e.postData.contents
       ? JSON.parse(e.postData.contents)
@@ -39,9 +37,9 @@ function doPost(e) {
   }
 
   try {
+    const action = String(body.action || "").trim();
 
-    // Public API health check.
-    if (body.action === "health") {
+    if (action === "health") {
       return jsonResponse_({
         ok: true,
         application: APP_CONFIG.APP_NAME,
@@ -50,16 +48,26 @@ function doPost(e) {
       });
     }
 
-    // Firebase login for existing STIKI accounts.
-    if (body.action === "firebaseLogin") {
-      const result = firebaseLogin_(body.idToken);
-      return jsonResponse_(result);
+    if (action === "firebaseLogin") {
+      return jsonResponse_(firebaseLogin_(body.idToken));
     }
 
-    // Restricted one-time Developer account initialization.
-    if (body.action === "developerBootstrap") {
-      const result = bootstrapDeveloperAccount_(body.idToken);
-      return jsonResponse_(result);
+    if (action === "developerBootstrap") {
+      return jsonResponse_(bootstrapDeveloperAccount_(body.idToken));
+    }
+
+    if (action === "validateSession") {
+      const user = requireAuthenticatedUser_(body.sessionToken);
+
+      return jsonResponse_({
+        ok: true,
+        message: "Session is valid.",
+        user: publicUserContext_(user)
+      });
+    }
+
+    if (action === "logout") {
+      return jsonResponse_(logoutUser_(body.sessionToken));
     }
 
     return jsonResponse_({
@@ -79,10 +87,23 @@ function doPost(e) {
   }
 }
 
-
 /**
- * Standard JSON response.
+ * Only expose safe account fields to the browser.
+ * Never return password hashes, salts, or internal row data.
  */
+function publicUserContext_(user) {
+  if (!user) {
+    throw new Error("Authenticated user context is unavailable.");
+  }
+
+  return {
+    userId: String(user.userId || ""),
+    employeeId: String(user.employeeId || ""),
+    role: String(user.role || "").trim().toUpperCase(),
+    mustChangePassword: user.mustChangePassword === true
+  };
+}
+
 function jsonResponse_(data) {
   return ContentService
     .createTextOutput(JSON.stringify(data))
