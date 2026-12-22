@@ -53,6 +53,10 @@ function doPost(e) {
       return jsonResponse_(firebaseLogin_(body.idToken));
     }
 
+    if (action === "userIdLogin") {
+      return jsonResponse_(loginWithStikiUserId_(body.userId, body.password));
+    }
+
     if (action === "developerBootstrap") {
       return jsonResponse_(bootstrapDeveloperAccount_(body.idToken));
     }
