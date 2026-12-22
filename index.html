@@ -19,22 +19,25 @@
       <section class="login-intro">
         <p class="eyebrow">STIKI HR · PAYROLL MANAGEMENT</p>
         <h1>Your work,<br>in one place.</h1>
-        <p class="intro">Sign in to access the STIKI Payroll workspace. Your account must have a verified email address.</p>
+        <p class="intro">Sign in using your STIKI User ID and password to access your payroll workspace.</p>
         <div class="status-card backend-card" aria-live="polite">
           <span class="status-dot" id="status-dot"></span>
-          <div><strong id="system-status">Checking backend…</strong><small id="system-detail">Connecting to Google Apps Script</small></div>
+          <div><strong id="system-status">Checking backend…</strong><small id="system-detail">Connecting through Cloudflare</small></div>
         </div>
       </section>
       <section class="login-card" aria-labelledby="login-title">
         <div class="card-heading"><p class="eyebrow">SECURE ACCESS</p><h2 id="login-title">Welcome back</h2><p>Enter your account credentials to continue.</p></div>
         <form id="login-form" novalidate>
-          <label for="email">Email address</label>
-          <input id="email" name="email" type="email" autocomplete="username" placeholder="you@company.com" required>
+          <label for="user-id">STIKI User ID</label>
+          <div class="user-id-entry">
+            <span class="user-id-prefix" aria-hidden="true">STIKI-</span>
+            <input id="user-id" name="userId" type="text" inputmode="numeric" autocomplete="username" pattern="[0-9]{1,12}" maxlength="12" placeholder="0001" aria-label="STIKI User ID number" required>
+          </div>
           <label for="password">Password</label>
           <input id="password" name="password" type="password" autocomplete="current-password" minlength="6" maxlength="12" placeholder="Enter your password" required>
           <button class="primary-button" id="sign-in-button" type="submit">Sign in</button>
         </form>
-        <button class="text-button" id="forgot-password" type="button">Forgot password?</button>
+        <button class="text-button" id="forgot-password" type="button">Need help signing in?</button>
         <div id="auth-message" class="auth-message" role="status" aria-live="polite" hidden></div>
         <div class="security-note"><span aria-hidden="true">▣</span><p>Access is restricted to authorized STIKI employees. Never share your password.</p></div>
       </section>
