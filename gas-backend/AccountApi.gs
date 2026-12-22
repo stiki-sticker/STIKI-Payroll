@@ -74,10 +74,7 @@ function listUserAccounts_(actor) {
     const row = values[i];
     const role = normalizeRole_(row[map.Role]);
 
-    if (
-      currentActor.role === APP_CONFIG.ROLES.ADMIN &&
-      role !== APP_CONFIG.ROLES.EMPLOYEE
-    ) {
+    if (!canViewAccountRole_(currentActor.role, role)) {
       continue;
     }
 
@@ -101,4 +98,27 @@ function listUserAccounts_(actor) {
   }
 
   return accounts;
+}
+
+
+/**
+ * Pure role-visibility policy.
+ */
+function canViewAccountRole_(actorRole, targetRole) {
+  const actor = normalizeRole_(actorRole);
+  const target = normalizeRole_(targetRole);
+
+  if (actor === APP_CONFIG.ROLES.DEVELOPER) {
+    return [
+      APP_CONFIG.ROLES.DEVELOPER,
+      APP_CONFIG.ROLES.ADMIN,
+      APP_CONFIG.ROLES.EMPLOYEE
+    ].includes(target);
+  }
+
+  if (actor === APP_CONFIG.ROLES.ADMIN) {
+    return target === APP_CONFIG.ROLES.EMPLOYEE;
+  }
+
+  return false;
 }
