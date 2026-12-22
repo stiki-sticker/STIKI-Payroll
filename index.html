@@ -1,8 +1,44 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#172554"><meta name="description" content="STIKI Payroll employee and payroll portal."><title>STIKI Payroll</title><link rel="manifest" href="./manifest.webmanifest"><link rel="stylesheet" href="./styles.css"></head>
-<body><header class="topbar"><a class="brand" href="./"><span class="brand-mark">S</span><span>STIKI <b>Payroll</b></span></a><span class="environment">FOUNDATION BUILD</span></header>
-<main class="shell"><section class="welcome"><div><p class="eyebrow">PAYROLL MANAGEMENT PORTAL</p><h1>Welcome to STIKI Payroll</h1><p class="intro">A central workspace for employee information, attendance, leave, and payroll.</p></div><div class="status-card" aria-live="polite"><span class="status-dot" id="status-dot"></span><div><strong id="system-status">Checking backend…</strong><small id="system-detail">Connecting to Google Apps Script</small></div></div></section>
-<section class="notice"><span class="notice-icon">i</span><p><strong>Foundation stage</strong><br>Secure sign-in and role-based access are not implemented yet. Do not enter employee or payroll information on this page.</p></section>
-<section class="section-heading"><div><p class="eyebrow">SYSTEM MODULES</p><h2>Workspace overview</h2></div><span class="tag">Coming next</span></section>
-<section class="module-grid"><article class="module"><span class="module-icon">01</span><h3>Employees</h3><p>Employee profiles and employment details.</p><span class="module-state">Planned</span></article><article class="module"><span class="module-icon">02</span><h3>Attendance</h3><p>Daily time records and attendance summaries.</p><span class="module-state">Planned</span></article><article class="module"><span class="module-icon">03</span><h3>Leave</h3><p>Leave requests, balances, and approvals.</p><span class="module-state">Planned</span></article><article class="module"><span class="module-icon">04</span><h3>Payroll</h3><p>Pay periods, computations, and payslips.</p><span class="module-state">Planned</span></article></section>
-<footer>STIKI Payroll <span>·</span> Built for secure, accountable payroll operations</footer></main><script type="module" src="./app.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#172554">
+  <meta name="description" content="STIKI Payroll employee and payroll portal.">
+  <title>Sign in · STIKI Payroll</title>
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="./" aria-label="STIKI Payroll home"><span class="brand-mark">S</span><span>STIKI <b>Payroll</b></span></a>
+    <span class="environment">EMPLOYEE PORTAL</span>
+  </header>
+  <main class="login-shell">
+    <section class="login-intro">
+      <p class="eyebrow">STIKI HR · PAYROLL MANAGEMENT</p>
+      <h1>Your work,<br>in one place.</h1>
+      <p class="intro">Sign in to access the STIKI Payroll workspace. Your account must have a verified email address.</p>
+      <div class="status-card backend-card" aria-live="polite">
+        <span class="status-dot" id="status-dot"></span>
+        <div><strong id="system-status">Checking backend…</strong><small id="system-detail">Connecting to Google Apps Script</small></div>
+      </div>
+    </section>
+    <section class="login-card" aria-labelledby="login-title">
+      <div class="card-heading"><p class="eyebrow">SECURE ACCESS</p><h2 id="login-title">Welcome back</h2><p>Enter your account credentials to continue.</p></div>
+      <form id="login-form" novalidate>
+        <label for="email">Email address</label>
+        <input id="email" name="email" type="email" autocomplete="username" placeholder="you@company.com" required>
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" minlength="6" maxlength="12" placeholder="Enter your password" required>
+        <button class="primary-button" id="sign-in-button" type="submit">Sign in</button>
+      </form>
+      <button class="text-button" id="forgot-password" type="button">Forgot password?</button>
+      <div id="auth-message" class="auth-message" role="status" aria-live="polite" hidden></div>
+      <div class="security-note"><span aria-hidden="true">▣</span><p>Access is restricted to authorized STIKI employees. Never share your password.</p></div>
+    </section>
+  </main>
+  <footer class="login-footer">STIKI Payroll <span>·</span> Secure employee access</footer>
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
