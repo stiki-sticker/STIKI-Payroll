@@ -1,16 +1,21 @@
+
 // STIKI Payroll - Firebase Authentication foundation.
 // Firebase web config is public application configuration, not a server secret.
+
 import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+
 import {
   getAuth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  reload
 } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyB9hhxwRPF7XTdIlcWxts32lBs13d8lYXs",
+  apiKey: "YOUR_EXISTING_FIREBASE_API_KEY",
   authDomain: "stiki-payroll.firebaseapp.com",
   projectId: "stiki-payroll",
   storageBucket: "stiki-payroll.firebasestorage.app",
@@ -22,14 +27,14 @@ const firebaseConfig = {
 const firebaseApp = initializeApp(firebaseConfig);
 const auth = getAuth(firebaseApp);
 
-// Expose only the client auth operations needed by the upcoming login UI.
-// Do not use client-side role checks to authorize payroll data.
 window.stikiAuth = {
   auth,
   onAuthStateChanged,
   signInWithEmailAndPassword,
   signOut,
-  sendPasswordResetEmail
+  sendPasswordResetEmail,
+  sendEmailVerification,
+  reload
 };
 
 // Keep the existing Apps Script health check.
@@ -39,6 +44,7 @@ async function checkBackend() {
   const status = document.getElementById("system-status");
   const detail = document.getElementById("system-detail");
   const dot = document.getElementById("status-dot");
+
   if (!status || !detail || !dot) return;
 
   try {
@@ -47,16 +53,22 @@ async function checkBackend() {
       redirect: "follow",
       cache: "no-store"
     });
+
     if (!response.ok) throw new Error("HTTP " + response.status);
+
     const result = await response.json();
+
     if (result.ok !== true || result.status !== "online") {
       throw new Error("Unexpected health response");
     }
+
     status.textContent = "Backend online";
     detail.textContent = result.databaseConfigured
       ? "Google Sheets database configured"
       : "Database configuration needed";
+
     dot.classList.add("online");
+
   } catch (error) {
     status.textContent = "Backend check unavailable";
     detail.textContent = "Browser connection or CORS needs verification";
@@ -67,13 +79,17 @@ async function checkBackend() {
 
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("./service-worker.js").catch(console.warn);
+    navigator.serviceWorker
+      .register("./service-worker.js")
+      .catch(console.warn);
   });
 }
 
 onAuthStateChanged(auth, (user) => {
-  // Login UI and backend token verification will be added in the next steps.
-  console.info("STIKI Firebase auth state:", user ? "signed in" : "signed out");
+  console.info(
+    "STIKI Firebase auth state:",
+    user ? "signed in" : "signed out"
+  );
 });
 
 checkBackend();
