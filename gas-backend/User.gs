@@ -290,7 +290,7 @@ function createUserAccount_(actor, data) {
       throw new Error("An account already exists for this employee.");
     }
 
-    newUserId = "USR-" + Utilities.getUuid();
+    newUserId = getNextStikiUserIdUnlocked_();
     const row = new Array(sheet.getLastColumn()).fill("");
 
     row[map.User_ID] = newUserId;
