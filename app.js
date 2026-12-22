@@ -65,16 +65,26 @@ async function callPayrollApi(payload) {
 }
 async function authenticateWithPayroll(firebaseUser) {
   const idToken = await firebaseUser.getIdToken();
+
   try {
     return await callPayrollApi({ action: "firebaseLogin", idToken });
   } catch (error) {
-    if (error.apiError &&
-        error.message === "STIKI account authorization is unavailable." &&
-        firebaseUser.uid === "cCm1y7MWQZS4mD7I5McOlmdpfNG2") {
+    // The backend independently checks the one-time bootstrap allowlist.
+    // Do not rely on a hard-coded Firebase UID in the browser.
+    if (
+      error.apiError &&
+      error.message === "STIKI account authorization is unavailable."
+    ) {
       return callPayrollApi({ action: "developerBootstrap", idToken });
     }
     throw error;
   }
+}
+async function validatePayrollSession(token) {
+  return callPayrollApi({
+    action: "validateSession",
+    sessionToken: token
+  });
 }
 function readSession() {
   try {
@@ -225,11 +235,25 @@ $("page-content").addEventListener("click", event => {
 $("mobile-menu-button").addEventListener("click", () => $("app-shell").classList.toggle("sidebar-open"));
 $("sidebar-scrim").addEventListener("click", () => $("app-shell").classList.remove("sidebar-open"));
 $("sign-out-button").addEventListener("click", async () => {
-  clearSession();
-  await signOut(auth).catch(error => console.warn("STIKI sign-out:", error));
-  showLogin();
-  $("app-shell").classList.remove("sidebar-open");
-  showMessage("You have signed out of STIKI Payroll.", "success");
+  const session = readSession();
+
+  try {
+    if (session.token) {
+      await callPayrollApi({
+        action: "logout",
+        sessionToken: session.token
+      });
+    }
+  } catch (error) {
+    // Always clear the local session, even if the network is unavailable.
+    console.warn("STIKI backend logout:", error.message);
+  } finally {
+    clearSession();
+    await signOut(auth).catch(error => console.warn("STIKI Firebase sign-out:", error));
+    showLogin();
+    $("app-shell").classList.remove("sidebar-open");
+    showMessage("You have signed out of STIKI Payroll.", "success");
+  }
 });
 
 if (form) {
@@ -297,14 +321,46 @@ async function checkBackend() {
     console.warn("STIKI Payroll backend health check:", error);
   }
 }
-onAuthStateChanged(auth, firebaseUser => {
+onAuthStateChanged(auth, async firebaseUser => {
   console.info("STIKI Firebase auth state:", firebaseUser ? "signed in" : "signed out");
+
   if (!firebaseUser) {
-    if (!readSession().token) showLogin();
+    clearSession();
+    showLogin();
     return;
   }
+
   const session = readSession();
-  if (session.token && session.user) showDashboard(session.user, firebaseUser);
+
+  if (!session.token) {
+    showLogin();
+    return;
+  }
+
+  try {
+    const result = await validatePayrollSession(session.token);
+    const verifiedUser = result.user;
+
+    if (!verifiedUser || !verifiedUser.userId || !verifiedUser.role) {
+      throw new Error("Backend returned an incomplete session identity.");
+    }
+
+    saveSession({
+      token: session.token,
+      expiresAt: session.expiresAt,
+      user: verifiedUser
+    });
+
+    showDashboard(verifiedUser, firebaseUser);
+  } catch (error) {
+    console.warn("STIKI session validation failed:", error.message);
+    clearSession();
+    await signOut(auth).catch(signOutError =>
+      console.warn("STIKI Firebase sign-out after invalid session:", signOutError)
+    );
+    showLogin();
+    showMessage("Your STIKI session is no longer valid. Please sign in again.", "error");
+  }
 });
 if ("serviceWorker" in navigator && location.protocol === "https:") {
   window.addEventListener("load", () => navigator.serviceWorker.register("./service-worker.js").catch(console.warn));
