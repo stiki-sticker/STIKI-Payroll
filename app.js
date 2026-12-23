@@ -497,24 +497,25 @@ async function renderEmployeesPage() {
         const previousOverflow = document.body.style.overflow;
         const previousFocus = viewButton;
         const canManageProfile = window.__stikiCanEditEmployees === true;
-        const employeeStatus = String(employee.status || "").toUpperCase();
+        let employeeStatus = String(employee.status || "").toUpperCase();
         const modal = document.createElement("div");
         modal.className = "employee-modal-backdrop employee-profile-backdrop";
         modal.id = "employee-profile-modal";
-        const profileActions = '<section class="employee-profile-action-section"><div class="employee-profile-section-heading"><div><h3>Profile actions</h3><p>Manage this employee record</p></div></div><div class="employee-profile-actions">' +
+        const renderProfileActions = status => '<section class="employee-profile-action-section"><div class="employee-profile-section-heading"><div><h3>Profile actions</h3><p>Manage this employee record</p></div></div><div class="employee-profile-actions">' +
           (canManageProfile ? '<button class="employee-action-card employee-action-primary" type="button" data-profile-action="edit"><span class="employee-action-icon">✎</span><span><strong>Edit profile</strong><small>Update employee information</small></span></button>' : '') +
           '<button class="employee-action-card" type="button" data-profile-action="history"><span class="employee-action-icon">◷</span><span><strong>View history</strong><small>Review recorded activity</small></span></button>' +
-          (canManageProfile && employeeStatus === "ACTIVE" ? '<button class="employee-action-card" type="button" data-profile-action="DEACTIVATE"><span class="employee-action-icon">⊖</span><span><strong>Deactivate</strong><small>Disable employee access</small></span></button>' : '') +
-          (canManageProfile && employeeStatus === "INACTIVE" ? '<button class="employee-action-card" type="button" data-profile-action="REACTIVATE"><span class="employee-action-icon">✓</span><span><strong>Reactivate</strong><small>Restore employee access</small></span></button><button class="employee-action-card employee-action-archive" type="button" data-profile-action="ARCHIVE"><span class="employee-action-icon">▣</span><span><strong>Archive employee</strong><small>Move this record to archived</small></span></button>' : '') +
-          (canManageProfile && employeeStatus === "ARCHIVED" ? '<button class="employee-action-card" type="button" data-profile-action="RESTORE"><span class="employee-action-icon">↶</span><span><strong>Restore employee</strong><small>Return to inactive records</small></span></button>' : '') +
+          (canManageProfile && status === "ACTIVE" ? '<button class="employee-action-card" type="button" data-profile-action="DEACTIVATE"><span class="employee-action-icon">⊖</span><span><strong>Deactivate</strong><small>Disable employee access</small></span></button>' : '') +
+          (canManageProfile && status === "INACTIVE" ? '<button class="employee-action-card" type="button" data-profile-action="REACTIVATE"><span class="employee-action-icon">✓</span><span><strong>Reactivate</strong><small>Restore employee access</small></span></button><button class="employee-action-card employee-action-archive" type="button" data-profile-action="ARCHIVE"><span class="employee-action-icon">▣</span><span><strong>Archive employee</strong><small>Move this record to archived</small></span></button>' : '') +
+          (canManageProfile && status === "ARCHIVED" ? '<button class="employee-action-card" type="button" data-profile-action="RESTORE"><span class="employee-action-icon">↶</span><span><strong>Restore employee</strong><small>Return to inactive records</small></span></button>' : '') +
           '</div></section>';
+        const profileActions = renderProfileActions(employeeStatus);
         const profileInitials = initials(employee.fullName || employee.employeeId || "E");
         modal.innerHTML = '<section class="employee-modal employee-profile-modal" role="dialog" aria-modal="true" aria-labelledby="employee-modal-title" tabindex="-1">' +
           '<header class="employee-modal-header employee-profile-header"><div class="employee-profile-identity"><div class="employee-profile-avatar">' + escapeHtml(profileInitials) + '</div><div><p class="eyebrow">EMPLOYEE PROFILE</p><h2 id="employee-modal-title">' +
           escapeHtml(employee.fullName || "Employee") + '</h2><p>' + escapeHtml(employee.employeeId || "") + '</p></div></div>' +
           '<div class="employee-profile-header-right"><span class="employee-profile-status">' + escapeHtml(employeeStatus || "UNKNOWN") + '</span><button class="employee-modal-close" type="button" aria-label="Close employee profile">×</button></div></header>' +
           '<div class="employee-modal-body"><section class="employee-profile-section"><div class="employee-profile-section-heading"><div><h3>Employee information</h3><p>Employment and contact details</p></div></div><div class="employee-profile-grid">' + fields.map(([label,value]) =>
-            '<div class="employee-profile-field"><small>' + escapeHtml(label) + '</small><strong>' +
+            '<div class="employee-profile-field" data-profile-field="' + escapeHtml(label) + '"><small>' + escapeHtml(label) + '</small><strong>' +
             escapeHtml(value || "—") + '</strong></div>'
           ).join("") + '</div></section>' + profileActions + '</div>' +
           '<footer class="employee-modal-footer"><button class="secondary-button employee-modal-done" type="button">Close profile</button></footer></section>';
@@ -638,13 +639,39 @@ async function renderEmployeesPage() {
             }
             return;
           }
-          const lifecycleTrigger = list.querySelector('[data-employee-lifecycle="' + action + '"][data-employee-id="' + CSS.escape(employeeId) + '"]');
-          if (!lifecycleTrigger) {
-            alert("This action is not available for the employee's current status.");
-            return;
+          const lifecyclePrompts = {
+            DEACTIVATE: "Deactivate this employee? Their employee record and payroll history will be retained.",
+            REACTIVATE: "Reactivate this employee?",
+            ARCHIVE: "Archive this inactive employee? The record and payroll history will be retained.",
+            RESTORE: "Restore this archived employee to the inactive directory?"
+          };
+          if (!lifecyclePrompts[action]) return;
+          if (!confirm(lifecyclePrompts[action])) return;
+          actionButton.disabled = true;
+          try {
+            await callPayrollApi({
+              action: "updateEmployee",
+              sessionToken: session.token,
+              employeeId: employeeId,
+              employee: { lifecycleAction: action }
+            });
+            employeeRecords = null;
+            await loadEmployees();
+            const updatedEmployee = (employeeRecords || []).find(item => String(item.employeeId) === String(employeeId));
+            employeeStatus = updatedEmployee ? String(updatedEmployee.status || "").toUpperCase() :
+              (action === "DEACTIVATE" ? "INACTIVE" :
+               action === "REACTIVATE" || action === "RESTORE" ? "ACTIVE" :
+               action === "ARCHIVE" ? "ARCHIVED" : employeeStatus);
+            const statusBadge = modal.querySelector(".employee-profile-status");
+            if (statusBadge) statusBadge.textContent = employeeStatus;
+            const statusField = modal.querySelector('[data-profile-field="Employment status"] strong');
+            if (statusField) statusField.textContent = employeeStatus || "—";
+            const oldActions = modal.querySelector(".employee-profile-action-section");
+            if (oldActions) oldActions.outerHTML = renderProfileActions(employeeStatus);
+          } catch (lifecycleError) {
+            alert(lifecycleError.message || "Employee status could not be changed.");
+            actionButton.disabled = false;
           }
-          closeModal();
-          lifecycleTrigger.click();
         });
         document.addEventListener("keydown", handleModalKeydown);
         requestAnimationFrame(() => {
