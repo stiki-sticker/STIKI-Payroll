@@ -262,13 +262,18 @@ async function renderEmployeesPage() {
 
   let employeeFilter = "ALL";
   let employeeSearch = "";
+  let employeeRecords = null;
   async function loadEmployees() {
     list.textContent = "Loading employees…";
     directoryMessage.hidden = true;
     try {
-      const result = await callPayrollApi({ action: "listEmployees", sessionToken: session.token });
-      const employees = Array.isArray(result.employees) ? result.employees : [];
-      const canManage = result.canEditEmployees === true;
+      if (!employeeRecords) {
+        const result = await callPayrollApi({ action: "listEmployees", sessionToken: session.token });
+        employeeRecords = Array.isArray(result.employees) ? result.employees : [];
+        window.__stikiCanEditEmployees = result.canEditEmployees === true;
+      }
+      const employees = employeeRecords;
+      const canManage = window.__stikiCanEditEmployees === true;
       const query = employeeSearch.trim().toLocaleLowerCase();
       const visible = employees.filter(employee => {
         const matchesStatus = employeeFilter === "ALL" || String(employee.status || "").toUpperCase() === employeeFilter;
@@ -355,6 +360,7 @@ async function renderEmployeesPage() {
       lifecycleButton.disabled = true;
       try {
         await callPayrollApi({action:"updateEmployee",sessionToken:session.token,employeeId:employeeId,employee:{lifecycleAction:action}});
+        employeeRecords = null;
         await loadEmployees();
       } catch(error) {
         alert(error.message || "Employee status could not be changed.");
@@ -501,6 +507,7 @@ async function renderEmployeesPage() {
       createMessage.hidden = false;
       form.reset();
       updatePositions();
+      employeeRecords = null;
       await loadEmployees();
     } catch (error) {
       createMessage.textContent = error.message || "Employee onboarding could not be completed.";
@@ -512,7 +519,7 @@ async function renderEmployeesPage() {
     }
   });
 
-  $("refresh-employees").addEventListener("click", loadEmployees);
+  $("refresh-employees").addEventListener("click", () => { employeeRecords = null; loadEmployees(); });
   await Promise.all([loadFormOptions(), loadEmployees()]);
 }
 
