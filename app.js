@@ -191,7 +191,7 @@ async function renderEmployeesPage() {
   const session = readSession();
   const container = $("page-content");
   container.innerHTML =
-    '<section class="content-card"><div class="section-heading"><div><h2>Add employee</h2><p>Create an employee record and linked STIKI sign-in account.</p></div></div>' +
+    '<section class="content-card" id="employee-create-section" hidden><div class="section-heading"><div><h2>Add employee</h2><p>Create an employee record and linked STIKI sign-in account.</p></div></div>' +
     '<form id="employee-create-form" class="account-create-form">' +
     '<div class="detail-grid"><div><label for="employee-first-name">First name *</label><input id="employee-first-name" name="firstName" maxlength="100" required></div>' +
     '<div><label for="employee-middle-name">Middle name</label><input id="employee-middle-name" name="middleName" maxlength="100"></div>' +
@@ -272,6 +272,9 @@ async function renderEmployeesPage() {
         employeeRecords = Array.isArray(result.employees) ? result.employees : [];
         window.__stikiCanEditEmployees = result.canEditEmployees === true;
       }
+      const canManageEmployees = window.__stikiCanEditEmployees === true;
+      const createSection = $("employee-create-section");
+      if (createSection) createSection.hidden = !canManageEmployees;
       const employees = employeeRecords;
       const canManage = window.__stikiCanEditEmployees === true;
       const query = employeeSearch.trim().toLocaleLowerCase();
