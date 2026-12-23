@@ -18,6 +18,36 @@ function showMessage(text, type = "") {
   message.className = "auth-message" + (type ? " " + type : "");
   message.hidden = false;
 }
+
+let loginProgressOverlay = null;
+function setLoginProgress(text) {
+  if (!loginProgressOverlay) {
+    loginProgressOverlay = document.createElement("div");
+    loginProgressOverlay.className = "login-progress-overlay";
+    loginProgressOverlay.setAttribute("role", "status");
+    loginProgressOverlay.setAttribute("aria-live", "polite");
+    loginProgressOverlay.setAttribute("aria-atomic", "true");
+    loginProgressOverlay.innerHTML =
+      '<div class="login-progress-card">' +
+        '<div class="login-progress-mark"><img src="./assets/stiki-logo.svg" alt=""></div>' +
+        '<div class="login-progress-spinner" aria-hidden="true"></div>' +
+        '<h2>STIKI Payroll</h2>' +
+        '<p class="login-progress-message"></p>' +
+        '<span class="login-progress-note">Please keep this window open</span>' +
+      '</div>';
+    document.body.appendChild(loginProgressOverlay);
+    requestAnimationFrame(() => loginProgressOverlay?.classList.add("is-visible"));
+  }
+  const label = loginProgressOverlay.querySelector(".login-progress-message");
+  if (label) label.textContent = text;
+}
+function clearLoginProgress() {
+  if (!loginProgressOverlay) return;
+  const overlay = loginProgressOverlay;
+  loginProgressOverlay = null;
+  overlay.classList.remove("is-visible");
+  window.setTimeout(() => overlay.remove(), 180);
+}
 async function callPayrollApi(payload) {
   const response = await fetch(API_URL, {
     method: "POST", redirect: "follow",
@@ -816,7 +846,9 @@ if (form) {
 
     signInButton.disabled = true;
     signInButton.textContent = "Signing in…";
+    form.setAttribute("aria-busy", "true");
     message.hidden = true;
+    setLoginProgress("Verifying your STIKI credentials…");
 
     try {
       const payrollSession = await callPayrollApi({
@@ -829,16 +861,21 @@ if (form) {
         throw new Error("The backend returned an incomplete login session.");
       }
 
+      setLoginProgress("Credentials verified. Preparing your workspace…");
+      await new Promise(resolve => window.setTimeout(resolve, 420));
       saveSession(payrollSession);
       passwordInput.value = "";
+      clearLoginProgress();
       showDashboard(payrollSession.user);
     } catch (error) {
+      clearLoginProgress();
       showMessage(
         error.message || "STIKI sign-in could not be completed. Please try again or contact the administrator.",
         "error"
       );
       console.warn("STIKI User ID sign-in:", error.message);
     } finally {
+      form.removeAttribute("aria-busy");
       signInButton.disabled = false;
       signInButton.textContent = "Sign in";
     }
