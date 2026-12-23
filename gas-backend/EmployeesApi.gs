@@ -152,13 +152,9 @@ function createEmployee_(actor, data) {
 
     const existing = sheet.getDataRange().getValues();
     for (let i = 1; i < existing.length; i++) {
-      const existingId = employeeDirectoryText_(existing[i][map.Employee_ID]);
       const existingEmail = employeeDirectoryText_(existing[i][map.Email]).toLowerCase();
       if (existingEmail && existingEmail === employee.email) {
         throw new Error("An employee record already uses this email address.");
-      }
-      if (existingId && existingId === employeeId) {
-        throw new Error("Employee ID conflict. Please retry.");
       }
     }
 
