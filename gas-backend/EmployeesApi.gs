@@ -423,13 +423,16 @@ function updateEmployee_(actor, employeeId, data) {
     if (freshActor.role === APP_CONFIG.ROLES.ADMIN && !freshUser.canEditEmployees) throw new Error("Employee edit permission has been revoked.");
     validateEmployeeDepartmentPosition_(employee.departmentId, employee.positionId);
     const values = sheet.getDataRange().getValues();
+    let originalEmail = "";
     for (let i=1;i<values.length;i++) {
       const existingId = normalizeEmployeeId_(values[i][map.Employee_ID]);
+      if (existingId === id) originalEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
       if (existingId === id) { if (rowNumber) throw new Error("Duplicate Employee_ID detected."); rowNumber=i+1; }
       const existingEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
       if (existingId !== id && existingEmail && existingEmail === employee.email) throw new Error("Another employee record already uses this email address.");
     }
     if (!rowNumber) throw new Error("Employee record not found.");
+    if (originalEmail && originalEmail !== employee.email && getUserByEmployeeId_(id)) throw new Error("This employee email is linked to a sign-in account. Update the Firebase account email workflow before changing it here.");
     const set = (column, value) => sheet.getRange(rowNumber, map[column]+1).setValue(value);
     set("First_Name",employee.firstName); set("Middle_Name",employee.middleName); set("Last_Name",employee.lastName);
     set("Email",employee.email); set("Mobile",employee.mobile); set("Department_ID",employee.departmentId); set("Position_ID",employee.positionId);
