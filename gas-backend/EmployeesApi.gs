@@ -405,10 +405,10 @@ function updateEmployee_(actor, employeeId, data) {
   };
   if (!employee.firstName || !employee.lastName) throw new Error("First name and last name are required.");
   if (employee.firstName.length > 100 || employee.middleName.length > 100 || employee.lastName.length > 100) throw new Error("Name fields must be 100 characters or fewer.");
-  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(employee.email) || employee.email.length > 254) throw new Error("Enter a valid employee email address.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(employee.email) || employee.email.length > 254) throw new Error("Enter a valid employee email address.");
   if (!employee.departmentId || !employee.positionId) throw new Error("Select a department and position.");
   if (![ "FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL" ].includes(employee.employmentType)) throw new Error("Select a valid employment type.");
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(employee.hireDate) || isNaN(new Date(employee.hireDate + "T00:00:00").getTime())) throw new Error("Enter a valid hire date.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) || isNaN(new Date(employee.hireDate + "T00:00:00").getTime())) throw new Error("Enter a valid hire date.");
   if (employee.basicSalary !== "" && (!Number.isFinite(employee.basicSalary) || employee.basicSalary < 0)) throw new Error("Basic salary must be a valid non-negative amount.");
   if (![ "ACTIVE", "INACTIVE" ].includes(employee.status)) throw new Error("Select a valid employee status.");
 
