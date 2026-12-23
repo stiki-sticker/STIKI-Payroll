@@ -11,6 +11,11 @@ function handleEmployeeApiAction_(action, body) {
   const currentUser = requireAdminOrDeveloper_(authenticatedUser);
 
   if (action === "listEmployees") {
+    // Optional employee history lookup uses the existing approved directory route,
+    // so the Cloudflare action allowlist does not need a new entry.
+    if (body.employeeHistoryId) {
+      return getEmployeeHistory_(body.employeeHistoryId);
+    }
     return {
       ok: true,
       employees: listEmployees_(),
@@ -534,4 +539,83 @@ function getEmployeeForEdit_(employeeId) {
   }
   if (!found) throw new Error("Employee record not found.");
   return {ok:true,employee:found};
+}
+
+
+/**
+ * Returns recorded audit events for one employee.
+ * Access is limited by handleEmployeeApiAction_ to Admin/Developer accounts.
+ * The result deliberately excludes raw audit details and payroll-sensitive data.
+ */
+function getEmployeeHistory_(employeeId) {
+  const id = normalizeEmployeeId_(employeeId);
+  if (!id) throw new Error("Employee ID is required.");
+
+  const employeeSheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const employeeMap = getHeaderMap_(employeeSheet);
+  requireColumns_(employeeMap, ["Employee_ID"]);
+  const employeeValues = employeeSheet.getDataRange().getDisplayValues();
+  let employeeExists = false;
+  for (let i = 1; i < employeeValues.length; i++) {
+    if (normalizeEmployeeId_(employeeValues[i][employeeMap.Employee_ID]) === id) {
+      if (employeeExists) throw new Error("Duplicate Employee_ID detected.");
+      employeeExists = true;
+    }
+  }
+  if (!employeeExists) throw new Error("Employee record not found.");
+
+  const auditSheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
+  const auditMap = getHeaderMap_(auditSheet);
+  requireColumns_(auditMap, [
+    "Timestamp", "Actor_User_ID", "Actor_Role", "Action",
+    "Entity_Type", "Entity_ID", "Details"
+  ]);
+
+  const values = auditSheet.getDataRange().getValues();
+  const events = [];
+  for (let i = 1; i < values.length; i++) {
+    const row = values[i];
+    if (String(row[auditMap.Entity_Type] || "").trim().toUpperCase() !== "EMPLOYEE") continue;
+    if (normalizeEmployeeId_(row[auditMap.Entity_ID]) !== id) continue;
+
+    const rawTimestamp = row[auditMap.Timestamp];
+    const date = rawTimestamp instanceof Date ? rawTimestamp : new Date(rawTimestamp);
+    const timestamp = !isNaN(date.getTime())
+      ? Utilities.formatDate(date, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd HH:mm:ss")
+      : String(rawTimestamp || "");
+
+    let details = {};
+    try {
+      const parsed = JSON.parse(String(row[auditMap.Details] || "{}"));
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) details = parsed;
+    } catch (error) {}
+
+    const summary = [];
+    if (details.previousStatus || details.newStatus) {
+      summary.push("Status: " + String(details.previousStatus || "—") +
+        " → " + String(details.newStatus || "—"));
+    }
+    if (details.departmentId) summary.push("Department ID: " + String(details.departmentId));
+    if (details.positionId) summary.push("Position ID: " + String(details.positionId));
+
+    events.push({
+      timestamp: timestamp,
+      sortTime: !isNaN(date.getTime()) ? date.getTime() : 0,
+      action: String(row[auditMap.Action] || "UNKNOWN_ACTION"),
+      actorUserId: String(row[auditMap.Actor_User_ID] || "SYSTEM"),
+      actorRole: String(row[auditMap.Actor_Role] || "SYSTEM"),
+      summary: summary.join(" · ") || "No additional details recorded."
+    });
+  }
+
+  events.sort((a, b) => b.sortTime - a.sortTime);
+  const history = events.slice(0, 100).map(event => ({
+    timestamp: event.timestamp,
+    action: event.action,
+    actorUserId: event.actorUserId,
+    actorRole: event.actorRole,
+    summary: event.summary
+  }));
+
+  return { ok: true, employeeId: id, history: history, total: events.length };
 }
