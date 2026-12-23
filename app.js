@@ -191,8 +191,8 @@ async function renderEmployeesPage() {
   const session = readSession();
   const container = $("page-content");
   container.innerHTML =
-    '<section class="content-card" id="employee-create-section" hidden><div class="section-heading"><div><h2>Add employee</h2><p>Create an employee record and linked STIKI sign-in account.</p></div></div>' +
-    '<form id="employee-create-form" class="account-create-form">' +
+    '<section class="content-card employee-create-card" id="employee-create-section" hidden><div class="section-heading employee-create-heading"><div><h2>Employee onboarding</h2><p>Create an employee record and linked STIKI sign-in account.</p></div><button class="primary-button employee-add-toggle" id="toggle-employee-create" type="button" aria-expanded="false">＋ Add employee</button></div>' +
+    '<div id="employee-create-panel" hidden><form id="employee-create-form" class="account-create-form">' +
     '<div class="detail-grid"><div><label for="employee-first-name">First name *</label><input id="employee-first-name" name="firstName" maxlength="100" required></div>' +
     '<div><label for="employee-middle-name">Middle name</label><input id="employee-middle-name" name="middleName" maxlength="100"></div>' +
     '<div><label for="employee-last-name">Last name *</label><input id="employee-last-name" name="lastName" maxlength="100" required></div>' +
@@ -204,7 +204,7 @@ async function renderEmployeesPage() {
     '<div><label for="employee-hire-date">Hire date *</label><input id="employee-hire-date" name="hireDate" type="date" required></div>' +
     '<div><label for="employee-basic-salary">Basic salary (optional)</label><input id="employee-basic-salary" name="basicSalary" type="number" min="0" step="0.01" inputmode="decimal"></div></div>' +
     '<p class="form-help">Employee ID and STIKI User ID are generated automatically. The employee receives email verification and password-setup instructions. Their password is never stored in the payroll database.</p>' +
-    '<button class="primary-button" id="create-employee-button" type="submit">Create employee and account</button></form>' +
+    '<div class="employee-form-actions"><button class="primary-button" id="create-employee-button" type="submit">Create employee and account</button><button class="secondary-button" id="cancel-employee-create" type="button">Cancel</button></div></form></div>' +
     '<p id="employee-create-message" class="auth-message" role="status" hidden></p></section>' +
     '<section class="content-card"><div class="section-heading"><div><h2>Employee directory</h2><p>Employee information from the STIKI database.</p></div>' +
     '<button class="secondary-button" id="refresh-employees" type="button">Refresh</button></div>' +
@@ -218,6 +218,22 @@ async function renderEmployeesPage() {
   const list = $("employees-list");
   const directoryMessage = $("employees-message");
   let positions = [];
+
+  const createPanel = $("employee-create-panel");
+  const toggleCreateButton = $("toggle-employee-create");
+  function setCreatePanel(open) {
+    createPanel.hidden = !open;
+    toggleCreateButton.setAttribute("aria-expanded", String(open));
+    toggleCreateButton.textContent = open ? "Close form" : "＋ Add employee";
+    if (open) createPanel.scrollIntoView({behavior:"smooth",block:"start"});
+  }
+  toggleCreateButton.addEventListener("click", () => setCreatePanel(createPanel.hidden));
+  $("cancel-employee-create").addEventListener("click", () => {
+    form.reset();
+    updatePositions();
+    createMessage.hidden = true;
+    setCreatePanel(false);
+  });
 
   function updatePositions() {
     const departmentId = departmentSelect.value;
@@ -286,14 +302,14 @@ async function renderEmployeesPage() {
         return matchesStatus && (!query || searchable.includes(query));
       });
       const counts = {ALL:employees.length,ACTIVE:0,INACTIVE:0,ARCHIVED:0};
-      employees.forEach(employee => { if (Object.prototype.hasOwnProperty.call(counts,employee.status)) counts[employee.status]++; });
-      const filterBar = '<div class="section-heading" style="gap:8px;flex-wrap:wrap;margin:12px 0">' +
-        ['ALL','ACTIVE','INACTIVE','ARCHIVED'].map(status => '<button type="button" class="' +
-          (employeeFilter===status?'primary-button':'secondary-button') + '" data-employee-filter="'+status+'">' +
-          (status==='ALL'?'All records':status.charAt(0)+status.slice(1).toLowerCase())+' ('+counts[status]+')</button>').join('') + '</div>';
-      const searchBox = '<div style="margin:12px 0"><label for="employee-directory-search">Search employees</label>' +
+      employees.forEach(employee => { const status=String(employee.status||"").toUpperCase(); if (Object.prototype.hasOwnProperty.call(counts,status)) counts[status]++; });
+      const filterBar = '<div class="employee-filter-bar" role="group" aria-label="Filter employees">' +
+        ['ALL','ACTIVE','INACTIVE','ARCHIVED'].map(status => '<button type="button" class="employee-filter-tab' +
+          (employeeFilter===status?' active':'') + '" aria-pressed="'+(employeeFilter===status?'true':'false')+'" data-employee-filter="'+status+'">' +
+          '<span>'+(status==='ALL'?'All records':status.charAt(0)+status.slice(1).toLowerCase())+'</span><span class="employee-filter-count">'+counts[status]+'</span></button>').join('') + '</div>';
+      const searchBox = '<div class="employee-directory-tools"><label for="employee-directory-search">Search employees</label>' +
         '<input id="employee-directory-search" type="search" value="' + escapeHtml(employeeSearch) +
-        '" placeholder="Search ID, name, department or position" autocomplete="off" style="width:100%;max-width:520px"></div>';
+        '" placeholder="Search ID, name, department or position" autocomplete="off"></div>';
       if (!visible.length) {
         list.innerHTML = filterBar + searchBox + '<p>' +
           (query ? 'No employees match your search.' : 'No '+(employeeFilter==='ALL'?'':employeeFilter.toLowerCase()+' ')+'employee records found.') +
@@ -552,6 +568,7 @@ async function renderEmployeesPage() {
       createMessage.hidden = false;
       form.reset();
       updatePositions();
+      setCreatePanel(false);
       employeeRecords = null;
       await loadEmployees();
     } catch (error) {
