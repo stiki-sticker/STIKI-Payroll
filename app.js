@@ -568,6 +568,54 @@ async function renderEmployeesPage() {
   await Promise.all([loadFormOptions(), loadEmployees()]);
 }
 
+
+async function renderShiftsPage() {
+  const session=readSession(), role=roleOf(activeUser), manager=role==="ADMIN"||role==="DEVELOPER";
+  const root=$("page-content");
+  if(!manager){
+    root.innerHTML='<section class="content-card"><div class="section-heading"><div><h2>My work schedule</h2><p>Your assigned work, rest and off days.</p></div><button class="secondary-button" id="my-schedule-refresh" type="button">Refresh</button></div><div id="my-schedule-list">Loading your schedule…</div></section>';
+    async function mine(){const box=$("my-schedule-list");box.textContent="Loading your schedule…";try{const start=weekStart(new Date()),end=addDays(start,6),r=await callPayrollApi({action:"listWorkSchedules",sessionToken:session.token,fromDate:formatDate(start),toDate:formatDate(end)}),rows=r.schedules||[];box.innerHTML=rows.length?'<div class="schedule-list">'+rows.map(x=>'<article class="schedule-list-row"><strong>'+escapeHtml(formatDateLabel(x.workDate))+'</strong><span>'+escapeHtml(x.dayType)+(x.shift?' · '+escapeHtml(x.shift.shiftName)+' ('+escapeHtml(x.shift.startTime)+'–'+escapeHtml(x.shift.endTime)+')':'')+'</span></article>').join('')+'</div>':'<p class="muted-copy">No schedule has been published for this week yet.</p>';}catch(e){box.innerHTML='<p class="auth-message error">'+escapeHtml(e.message)+'</p>';}}
+    $("my-schedule-refresh").addEventListener("click",mine);await mine();return;
+  }
+  root.innerHTML='<section class="content-card"><div class="section-heading"><div><h2>Weekly schedule planner</h2><p>Set each employee’s daily shift, Rest day or Day off. Schedules are stored by date, preserving previous weeks.</p></div><span class="role-pill">ADMIN CONTROL</span></div><div class="schedule-controls"><button class="secondary-button" id="schedule-prev" type="button">←</button><strong id="schedule-week-label"></strong><button class="secondary-button" id="schedule-next" type="button">→</button><button class="secondary-button" id="schedule-today" type="button">This week</button><button class="secondary-button" id="schedule-refresh" type="button">Refresh</button></div><p class="form-help">Choose a shift for working days, or select Rest day / Day off. Save your changes when ready.</p><p id="schedule-message" class="auth-message" role="status" hidden></p></section><section class="content-card"><div class="section-heading"><div><h2>Team roster</h2><p id="schedule-roster-summary">Loading employees…</p></div><button class="primary-button" id="schedule-save" type="button" disabled>Save schedule changes</button></div><div id="schedule-grid-wrap">Loading schedule planner…</div></section><section class="content-card"><div class="section-heading"><div><h2>Shift templates</h2><p>Create reusable start/end times and grace periods.</p></div></div><form id="shift-template-form" class="shift-template-form"><input id="shift-template-id" type="hidden"><div><label for="shift-template-name">Shift name</label><input id="shift-template-name" maxlength="100" placeholder="Opening shift" required></div><div><label for="shift-template-start">Start time</label><input id="shift-template-start" type="time" required></div><div><label for="shift-template-end">End time</label><input id="shift-template-end" type="time" required></div><div><label for="shift-template-break">Break (minutes)</label><input id="shift-template-break" type="number" min="0" max="240" value="60" required></div><div><label for="shift-template-grace">Grace period (minutes)</label><input id="shift-template-grace" type="number" min="0" max="120" value="5" required></div><button class="primary-button" type="submit">Save shift template</button><button class="secondary-button" id="shift-template-clear" type="button">Clear</button></form><div id="shift-template-list">Loading shifts…</div></section>';
+  let week=weekStart(new Date()),employees=[],shifts=[],saved=new Map(),pending=new Map();
+  const notice=$("schedule-message"),key=(id,date)=>id+"|"+date;
+  function inform(t,type){notice.textContent=t;notice.className="auth-message "+(type||"");notice.hidden=!t;}
+  function valueFor(id,date){return pending.get(key(id,date))||saved.get(key(id,date))||{dayType:"",shiftId:""};}
+  function draw(){
+    const dates=Array.from({length:7},(_,i)=>addDays(week,i));
+    $("schedule-week-label").textContent=formatDateLabel(formatDate(week))+" – "+formatDateLabel(formatDate(dates[6]));
+    $("schedule-roster-summary").textContent=employees.length+" active employees · "+pending.size+" unsaved changes";
+    $("schedule-save").disabled=!pending.size;
+    if(!employees.length){$("schedule-grid-wrap").innerHTML='<p class="muted-copy">No active employees were found.</p>';return;}
+    let html='<div class="schedule-table-scroll"><table class="data-table schedule-table"><thead><tr><th>Employee</th>';
+    dates.forEach(d=>{html+='<th>'+d.toLocaleDateString("en-PH",{weekday:"short"})+'<small>'+d.toLocaleDateString("en-PH",{month:"short",day:"numeric"})+'</small></th>';});
+    html+='</tr></thead><tbody>';
+    employees.forEach(emp=>{html+='<tr><td class="schedule-employee"><strong>'+escapeHtml(emp.fullName||emp.employeeId)+'</strong><small>'+escapeHtml(emp.employeeId)+'</small></td>';
+      dates.forEach(d=>{const date=formatDate(d),v=valueFor(emp.employeeId,date),selected=v.dayType==="WORK"?"SHIFT:"+v.shiftId:v.dayType;html+='<td><select class="schedule-cell-select" data-employee="'+escapeHtml(emp.employeeId)+'" data-date="'+date+'" aria-label="'+escapeHtml(emp.fullName||emp.employeeId)+' '+date+'"><option value="">Not set</option><option value="REST" '+(selected==="REST"?"selected":"")+'>Rest day</option><option value="OFF" '+(selected==="OFF"?"selected":"")+'>Day off</option>';
+        shifts.filter(s=>s.status==="ACTIVE").forEach(s=>{html+='<option value="SHIFT:'+escapeHtml(s.shiftId)+'" '+(selected==="SHIFT:"+s.shiftId?"selected":"")+'>'+escapeHtml(s.shiftName)+' ('+escapeHtml(s.startTime)+'–'+escapeHtml(s.endTime)+')</option>';});html+='</select></td>';});
+      html+='</tr>';});
+    $("schedule-grid-wrap").innerHTML=html+'</tbody></table></div>';
+  }
+  function drawShifts(){const target=$("shift-template-list");target.innerHTML=shifts.length?'<div class="shift-template-list">'+shifts.map(s=>'<article class="shift-template-row"><div><strong>'+escapeHtml(s.shiftName)+'</strong><small>'+escapeHtml(s.startTime)+'–'+escapeHtml(s.endTime)+' · '+s.breakMinutes+' min break · '+s.graceMinutes+' min grace · '+escapeHtml(s.status)+'</small></div><button class="secondary-button" type="button" data-edit-shift="'+escapeHtml(s.shiftId)+'">Edit</button></article>').join('')+'</div>':'<p class="muted-copy">No shift templates yet. Create one above.</p>';}
+  async function load(){ $("schedule-grid-wrap").textContent="Loading schedule planner…";try{const fromDate=formatDate(week),toDate=formatDate(addDays(week,6));const results=await Promise.all([callPayrollApi({action:"listEmployees",sessionToken:session.token}),callPayrollApi({action:"listShifts",sessionToken:session.token}),callPayrollApi({action:"listWorkSchedules",sessionToken:session.token,fromDate,toDate})]);employees=(results[0].employees||[]).filter(e=>String(e.status).toUpperCase()==="ACTIVE");shifts=results[1].shifts||[];saved=new Map((results[2].schedules||[]).map(x=>[key(x.employeeId,x.workDate),{dayType:x.dayType,shiftId:x.shiftId||""}]));pending.clear();draw();drawShifts();inform("","");}catch(e){$("schedule-grid-wrap").innerHTML='<p class="auth-message error">'+escapeHtml(e.message||"Could not load planner data.")+'</p>';}}
+  $("schedule-grid-wrap").addEventListener("change",e=>{const el=e.target.closest(".schedule-cell-select");if(!el)return;const id=el.dataset.employee,date=el.dataset.date,v=el.value;pending.set(key(id,date),{employeeId:id,workDate:date,dayType:v==="REST"||v==="OFF"?v:v?"WORK":"","shiftId:v.startsWith("SHIFT:")?v.slice(6):""});draw();});
+  $("schedule-prev").addEventListener("click",()=>{week=addDays(week,-7);load();});
+  $("schedule-next").addEventListener("click",()=>{week=addDays(week,7);load();});
+  $("schedule-today").addEventListener("click",()=>{week=weekStart(new Date());load();});
+  $("schedule-refresh").addEventListener("click",load);
+  $("schedule-save").addEventListener("click",async()=>{const entries=Array.from(pending.values()).filter(x=>x.dayType);if(!entries.length){inform("Select a shift, Rest day or Day off before saving.","error");return;}const b=$("schedule-save");b.disabled=true;b.textContent="Saving…";try{const r=await callPayrollApi({action:"bulkSaveWorkSchedule",sessionToken:session.token,entries});inform(r.message||"Schedule saved successfully.","success");await load();}catch(e){inform(e.message||"Could not save schedule.","error");}finally{b.textContent="Save schedule changes";b.disabled=!pending.size;}});
+  function clearForm(){$("shift-template-id").value="";$("shift-template-name").value="";$("shift-template-start").value="";$("shift-template-end").value="";$("shift-template-break").value="60";$("shift-template-grace").value="5";}
+  $("shift-template-clear").addEventListener("click",clearForm);
+  $("shift-template-list").addEventListener("click",e=>{const b=e.target.closest("[data-edit-shift]");if(!b)return;const s=shifts.find(x=>x.shiftId===b.dataset.editShift);if(!s)return;$("shift-template-id").value=s.shiftId;$("shift-template-name").value=s.shiftName;$("shift-template-start").value=s.startTime;$("shift-template-end").value=s.endTime;$("shift-template-break").value=s.breakMinutes;$("shift-template-grace").value=s.graceMinutes;});
+  $("shift-template-form").addEventListener("submit",async e=>{e.preventDefault();const b=e.currentTarget.querySelector('button[type="submit"]');b.disabled=true;b.textContent="Saving…";try{const r=await callPayrollApi({action:"saveShift",sessionToken:session.token,shift:{shiftId:$("shift-template-id").value,shiftName:$("shift-template-name").value.trim(),startTime:$("shift-template-start").value,endTime:$("shift-template-end").value,breakMinutes:Number($("shift-template-break").value),graceMinutes:Number($("shift-template-grace").value),status:"ACTIVE"}});inform(r.message||"Shift saved.","success");clearForm();await load();}catch(err){inform(err.message||"Could not save shift.","error");}finally{b.disabled=false;b.textContent="Save shift template";}});
+  await load();
+}
+function weekStart(date){const d=new Date(date.getFullYear(),date.getMonth(),date.getDate());d.setDate(d.getDate()-((d.getDay()+6)%7));return d;}
+function addDays(date,count){const d=new Date(date);d.setDate(d.getDate()+count);return d;}
+function formatDate(date){return date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");}
+function formatDateLabel(value){return new Date(value+"T12:00:00").toLocaleDateString("en-PH",{month:"short",day:"numeric",year:"numeric"});}
+
 function renderPage(page) {
   const allowed = menuItems.find(item => item.id === page && item.roles.includes(roleOf(activeUser)));
   if (!allowed) page = "overview";
@@ -601,6 +649,8 @@ function renderPage(page) {
     renderEmployeesPage().catch(error => {
       $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open Employees.") + '</p></section>';
     });
+  } else if (page === "shifts") {
+    renderShiftsPage().catch(error => { $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open scheduling.") + '</p></section>'; });
   } else if (page === "accounts") {
     renderAccountsPage().catch(error => {
       $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open User Accounts.") + '</p></section>';
