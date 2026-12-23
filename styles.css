@@ -315,3 +315,22 @@ html,body{min-height:100%;height:auto;overflow-x:hidden;overflow-y:auto!importan
  .main-area{min-height:100vh;min-height:100dvh}
  body{overscroll-behavior-y:auto}
 }
+
+
+/* Minimal sidebar scrollbar: preserve scrolling, remove the bulky rail */
+.sidebar nav{
+  scrollbar-width:none!important;
+  -ms-overflow-style:none!important;
+}
+.sidebar nav::-webkit-scrollbar{
+  display:none!important;
+  width:0!important;
+  height:0!important;
+  background:transparent!important;
+}
+.sidebar nav::-webkit-scrollbar-track,
+.sidebar nav::-webkit-scrollbar-thumb{
+  display:none!important;
+  background:transparent!important;
+  border:0!important;
+}
