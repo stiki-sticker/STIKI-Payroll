@@ -355,15 +355,15 @@ async function renderEmployeesPage() {
         visible.map(employee => {
           const id=escapeHtml(employee.employeeId||'');
           const status=String(employee.status||'').toUpperCase();
-          let actions='';
-          actions += '<button class="secondary-button" type="button" data-employee-view="'+id+'">View Profile</button> ';
-          actions += '<button class="secondary-button" type="button" data-employee-history="'+id+'">History</button> ';
+          let actions='<button class="secondary-button" type="button" data-employee-view="'+id+'">View Profile</button>';
           if (canManage) {
-            actions += '<button class="secondary-button" type="button" data-employee-edit="'+id+'">Edit</button> ';
-            if(status==='ACTIVE') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="DEACTIVATE" data-employee-id="'+id+'">Deactivate</button>';
-            if(status==='INACTIVE') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="REACTIVATE" data-employee-id="'+id+'">Reactivate</button> '+
-              '<button class="secondary-button" type="button" data-employee-lifecycle="ARCHIVE" data-employee-id="'+id+'">Archive</button>';
-            if(status==='ARCHIVED') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="RESTORE" data-employee-id="'+id+'">Restore</button>';
+            actions += '<span class="employee-hidden-actions" hidden>' +
+              '<button type="button" data-employee-edit="'+id+'">Edit</button>' +
+              '<button type="button" data-employee-history="'+id+'">History</button>' +
+              (status==='ACTIVE' ? '<button type="button" data-employee-lifecycle="DEACTIVATE" data-employee-id="'+id+'">Deactivate</button>' : '') +
+              (status==='INACTIVE' ? '<button type="button" data-employee-lifecycle="REACTIVATE" data-employee-id="'+id+'">Reactivate</button><button type="button" data-employee-lifecycle="ARCHIVE" data-employee-id="'+id+'">Archive</button>' : '') +
+              (status==='ARCHIVED' ? '<button type="button" data-employee-lifecycle="RESTORE" data-employee-id="'+id+'">Restore</button>' : '') +
+              '</span>';
           }
           return '<tr><td style="padding:12px"><strong>'+escapeHtml(employee.fullName||'Unnamed employee')+'</strong><br><small>'+id+'</small></td>' +
             '<td style="padding:12px">'+escapeHtml(employee.departmentName||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.positionTitle||'—')+'</td>' +
@@ -429,29 +429,38 @@ async function renderEmployeesPage() {
           sessionToken: session.token,
           employeeHistoryId: employeeId
         });
-        const historyId = "employee-history-panel";
-        let panel = $(historyId);
-        if (!panel) {
-          panel = document.createElement("section");
-          panel.id = historyId;
-          panel.className = "content-card";
-          list.parentNode.insertBefore(panel, list);
-        }
         const events = Array.isArray(result.history) ? result.history : [];
-        panel.innerHTML = '<div class="section-heading" style="margin-top:0"><div><p class="eyebrow">EMPLOYEE HISTORY</p><h2>' +
+        const existing = $("employee-history-modal");
+        if (existing) existing.remove();
+        const historyModal = document.createElement("div");
+        historyModal.id = "employee-history-modal";
+        historyModal.className = "employee-modal-backdrop employee-history-backdrop";
+        historyModal.innerHTML = '<section class="employee-modal employee-history-modal" role="dialog" aria-modal="false" aria-labelledby="employee-history-title" tabindex="-1">' +
+          '<header class="employee-modal-header"><div><p class="eyebrow">EMPLOYEE HISTORY</p><h2 id="employee-history-title">' +
           escapeHtml(employeeId) + '</h2><p>' + events.length + ' recorded event(s)</p></div>' +
-          '<button class="secondary-button" id="close-employee-history" type="button">Close</button></div>' +
-          (events.length ? '<div style="overflow-x:auto"><table class="data-table" style="width:100%;border-collapse:collapse">' +
-            '<thead><tr><th style="text-align:left;padding:10px">Date and time</th><th style="text-align:left;padding:10px">Action</th>' +
-            '<th style="text-align:left;padding:10px">Performed by</th><th style="text-align:left;padding:10px">Details</th></tr></thead><tbody>' +
-            events.map(item => '<tr><td style="padding:10px;white-space:nowrap">' + escapeHtml(item.timestamp || "—") + '</td>' +
-              '<td style="padding:10px">' + escapeHtml(String(item.action || "").replace(/_/g, " ")) + '</td>' +
-              '<td style="padding:10px">' + escapeHtml(item.actorRole || "—") + '<br><small>' + escapeHtml(item.actorUserId || "—") + '</small></td>' +
-              '<td style="padding:10px">' + escapeHtml(item.summary || "—") + '</td></tr>').join("") +
-            '</tbody></table></div>' : '<p>No employee audit events have been recorded yet.</p>') +
-          '<p class="form-help">Only actions recorded in the audit log are shown. Older changes that were not logged cannot be reconstructed.</p>';
-        $("close-employee-history").addEventListener("click", () => panel.remove());
-        panel.scrollIntoView({behavior:"smooth",block:"start"});
+          '<button class="employee-modal-close" type="button" aria-label="Close employee history">×</button></header>' +
+          '<div class="employee-modal-body">' +
+          (events.length ? '<div class="employee-history-list">' + events.map(item =>
+            '<article class="employee-history-item"><div class="employee-history-meta"><strong>' +
+            escapeHtml(String(item.action || "ACTIVITY").replace(/_/g, " ")) + '</strong><time>' +
+            escapeHtml(item.timestamp || "—") + '</time></div><p>' + escapeHtml(item.summary || "No additional details recorded.") +
+            '</p><small>Performed by ' + escapeHtml(item.actorRole || "—") + ' · ' + escapeHtml(item.actorUserId || "—") +
+            '</small></article>').join("") + '</div>' : '<p class="muted-copy">No employee audit events have been recorded yet.</p>') +
+          '<p class="form-help">Only actions recorded in the audit log are shown. Older changes that were not logged cannot be reconstructed.</p></div></section>';
+        document.body.appendChild(historyModal);
+        const closeHistory = () => {
+          if (!historyModal.isConnected) return;
+          historyModal.classList.remove("is-open");
+          historyModal.classList.add("is-closing");
+          window.setTimeout(() => historyModal.remove(), 180);
+        };
+        historyModal.addEventListener("click", e => {
+          if (e.target === historyModal || e.target.closest(".employee-modal-close")) closeHistory();
+        });
+        requestAnimationFrame(() => {
+          historyModal.classList.add("is-open");
+          historyModal.querySelector(".employee-modal-close").focus();
+        });
       } catch (error) {
         alert(error.message || "Could not load employee history.");
       } finally {
@@ -480,22 +489,36 @@ async function renderEmployeesPage() {
           ["Position ID", employee.positionId],
           ["Employment type", employee.employmentType],
           ["Hire date", employee.hireDate],
+          ["Email address", employee.email],
+          ["Mobile number", employee.mobile],
+          ["Basic salary", employee.basicSalary],
           ["Employment status", employee.status]
         ];
         const previousOverflow = document.body.style.overflow;
         const previousFocus = viewButton;
+        const canManageProfile = window.__stikiCanEditEmployees === true;
+        const employeeStatus = String(employee.status || "").toUpperCase();
         const modal = document.createElement("div");
-        modal.className = "employee-modal-backdrop";
+        modal.className = "employee-modal-backdrop employee-profile-backdrop";
         modal.id = "employee-profile-modal";
+        const profileActions = canManageProfile
+          ? '<div class="employee-profile-actions"><button class="primary-button" type="button" data-profile-action="edit">Edit profile</button>' +
+            '<button class="secondary-button" type="button" data-profile-action="history">View history</button>' +
+            (employeeStatus === "ACTIVE" ? '<button class="secondary-button" type="button" data-profile-action="DEACTIVATE">Deactivate</button>' : '') +
+            (employeeStatus === "INACTIVE" ? '<button class="secondary-button" type="button" data-profile-action="REACTIVATE">Reactivate</button><button class="secondary-button employee-archive-action" type="button" data-profile-action="ARCHIVE">Archive employee</button>' : '') +
+            (employeeStatus === "ARCHIVED" ? '<button class="secondary-button" type="button" data-profile-action="RESTORE">Restore employee</button>' : '') +
+            '</div>'
+          : '<div class="employee-profile-actions"><button class="secondary-button" type="button" data-profile-action="history">View history</button></div>';
         modal.innerHTML = '<section class="employee-modal" role="dialog" aria-modal="true" aria-labelledby="employee-modal-title" tabindex="-1">' +
           '<header class="employee-modal-header"><div><p class="eyebrow">EMPLOYEE PROFILE</p><h2 id="employee-modal-title">' +
-          escapeHtml(employee.fullName || "Employee") + '</h2><p>Read-only employee information</p></div>' +
+          escapeHtml(employee.fullName || "Employee") + '</h2><p>' + escapeHtml(employee.employeeId || "") + ' · ' +
+          escapeHtml(employee.status || "UNKNOWN") + '</p></div>' +
           '<button class="employee-modal-close" type="button" aria-label="Close employee profile">×</button></header>' +
           '<div class="employee-modal-body"><div class="employee-profile-grid">' + fields.map(([label,value]) =>
             '<div class="employee-profile-field"><small>' + escapeHtml(label) + '</small><strong>' +
             escapeHtml(value || "—") + '</strong></div>'
-          ).join("") + '</div></div>' +
-          '<footer class="employee-modal-footer"><button class="primary-button employee-modal-done" type="button">Done</button></footer></section>';
+          ).join("") + '</div>' + profileActions + '</div>' +
+          '<footer class="employee-modal-footer"><button class="primary-button employee-modal-done" type="button">Close profile</button></footer></section>';
         document.body.appendChild(modal);
         document.body.style.overflow = "hidden";
         const closeModal = () => {
@@ -526,7 +549,30 @@ async function renderEmployeesPage() {
           }
         };
         modal.addEventListener("click", modalEvent => {
-          if (modalEvent.target === modal || modalEvent.target.closest(".employee-modal-close,.employee-modal-done")) closeModal();
+          if (modalEvent.target === modal || modalEvent.target.closest(".employee-modal-close,.employee-modal-done")) {
+            closeModal();
+            return;
+          }
+          const actionButton = modalEvent.target.closest("[data-profile-action]");
+          if (!actionButton) return;
+          const action = actionButton.dataset.profileAction;
+          if (action === "history") {
+            const historyTrigger = list.querySelector('[data-employee-history="' + CSS.escape(employeeId) + '"]');
+            if (historyTrigger) historyTrigger.click();
+            return;
+          }
+          if (action === "edit") {
+            closeModal();
+            const editTrigger = list.querySelector('[data-employee-edit="' + CSS.escape(employeeId) + '"]');
+            if (editTrigger) editTrigger.click();
+            return;
+          }
+          const lifecycleTrigger = list.querySelector('[data-employee-lifecycle="' + action + '"][data-employee-id="' + CSS.escape(employeeId) + '"]');
+          if (!lifecycleTrigger) {
+            alert("This action is not available for the employee's current status.");
+            return;
+          }
+          lifecycleTrigger.click();
         });
         document.addEventListener("keydown", handleModalKeydown);
         requestAnimationFrame(() => {
