@@ -127,6 +127,18 @@ function dispatchApiAction_(action, body) {
     return handleAttendanceApiAction_(action, body);
   }
 
+  // Shift definitions and employee assignments.
+  const shiftActions = [
+    "listShifts",
+    "saveShift",
+    "assignShift",
+    "listShiftAssignments"
+  ];
+
+  if (shiftActions.includes(action)) {
+    return handleShiftApiAction_(action, body);
+  }
+
   // Archive administration and history.
   const archiveActions = [
     "getArchiveStatus",
