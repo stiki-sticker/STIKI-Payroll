@@ -322,7 +322,7 @@ function sendBrandedEmployeeInvitation_(employeeId, userId) {
           '</div>' +
           '<h2 style="margin:0 0 10px;font-size:17px">Activate your STIKI Payroll account</h2>' +
           '<ol style="margin:0;padding-left:21px;color:#4b5563;line-height:1.8">' +
-            '<li><strong>Verify your email:</strong> Open the separate email from STIKI HR titled &quot;Verify your email for stiki-payroll&quot; and click the verification link.</li>' +
+            '<li><strong>Verify your email:</strong> Open the separate email from STIKI ADMIN titled &quot;Verify your email for stiki-payroll&quot; and click the verification link.</li>' +
             '<li><strong>Create your password:</strong> Open the separate email from STIKI Admin titled &quot;Reset your password for stiki-payroll&quot; and follow the link to create your personal password.</li>' +
             '<li><strong>Sign in:</strong> Return to STIKI Payroll and log in using the STIKI User ID shown above and your new password.</li>' +
           '</ol>' +
@@ -342,7 +342,7 @@ function sendBrandedEmployeeInvitation_(employeeId, userId) {
     "Employment type: " + (employee.employmentType || "Not specified") + "\n" +
     "STIKI User ID: " + userId + "\n\n" +
     "To activate your STIKI Payroll account:\n" +
-    "1. Verify your email: Open the separate email from STIKI HR titled \"Verify your email for stiki-payroll\" and click the verification link.\n" +
+    "1. Verify your email: Open the separate email from STIKI ADMIN titled \"Verify your email for stiki-payroll\" and click the verification link.\n" +
     "2. Create your password: Open the separate email from STIKI Admin titled \"Reset your password for stiki-payroll\" and follow the link to create your personal password.\n" +
     "3. Sign in: Return to STIKI Payroll and log in using the STIKI User ID shown above and your new password.\n\n" +
     (appUrl ? "Open STIKI Payroll: " + appUrl + "\n\n" : "Use the STIKI Payroll access link provided by your administrator.\n\n") +
