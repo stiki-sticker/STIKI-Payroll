@@ -1,5 +1,5 @@
-const CACHE_NAME="stiki-daily-time-v1";
-const APP_SHELL=["./","./index.html","./styles.css?v=1","./app.js?v=1","./manifest.webmanifest","../assets/stiki-logo.svg"];
+const CACHE_NAME="stiki-daily-time-v2";
+const APP_SHELL=["./","./index.html","./styles.css?v=1","./app.js?v=2","./manifest.webmanifest","../assets/stiki-logo.svg"];
 self.addEventListener("install",event=>{
   event.waitUntil(caches.open(CACHE_NAME).then(cache=>cache.addAll(APP_SHELL)).catch(error=>console.warn("Daily Time cache:",error)));
   self.skipWaiting();
