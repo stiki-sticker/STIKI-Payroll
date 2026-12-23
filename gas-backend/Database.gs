@@ -6,7 +6,8 @@
  */
 
 function setupDatabase() {
-  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  // Use the exact database ID already checked by checkDatabaseSetup().
+  const ss = getDatabase_();
 
   if (!ss) {
     throw new Error(
