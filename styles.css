@@ -99,3 +99,86 @@
 .user-id-prefix{display:flex;align-items:center;padding:0 13px;background:#f5f7fb;border-right:1px solid #e3e8f0;color:#34425b;font-size:13px;font-weight:750;letter-spacing:.2px}
 .user-id-entry input{height:100%;min-width:0;flex:1;border:0;border-radius:0;box-shadow:none!important;padding:0 13px;font-size:13px;outline:none}
 .user-id-entry input:focus{border:0;box-shadow:none}
+
+
+/* STIKI Payroll polished workspace theme */
+:root{
+  color-scheme:light;
+  --stiki-ink:#17233c;
+  --stiki-muted:#718096;
+  --stiki-line:#e5eaf2;
+  --stiki-surface:#ffffff;
+  --stiki-canvas:#f4f6fa;
+  --stiki-blue:#24458f;
+  --stiki-blue-dark:#193574;
+  --stiki-soft:#edf2fc;
+  --stiki-shadow:0 10px 30px rgba(22,39,75,.055);
+}
+html{scroll-behavior:smooth}
+body{background:var(--stiki-canvas);color:var(--stiki-ink);-webkit-font-smoothing:antialiased}
+button,input,select,textarea{font:inherit}
+button{cursor:pointer;transition:background .18s ease,border-color .18s ease,box-shadow .18s ease,transform .18s ease}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:3px solid rgba(65,105,190,.25);outline-offset:2px}
+.app-shell{background:linear-gradient(135deg,#f7f8fc 0%,#f1f4f9 100%)}
+.sidebar{background:rgba(255,255,255,.97);border-right:1px solid #e7ebf2;box-shadow:5px 0 24px rgba(24,39,75,.025)}
+.sidebar-brand{display:flex;align-items:center;gap:11px;color:#24334f;text-decoration:none;font-weight:750;letter-spacing:-.3px}
+.brand-mark{box-shadow:0 5px 12px rgba(36,69,143,.16)}
+.workspace-switch{background:#f8faff;border-color:#e8edf7}
+.nav-link{min-height:43px;position:relative}
+.nav-link.active{background:linear-gradient(90deg,#eaf0ff,#f2f5fd);color:var(--stiki-blue);font-weight:750}
+.nav-link.active:before{content:"";position:absolute;left:0;top:9px;bottom:9px;width:3px;border-radius:4px;background:#3158a5}
+.main-area{min-height:100vh}
+.workspace-topbar{position:sticky;top:0;z-index:15;background:rgba(255,255,255,.92);backdrop-filter:blur(14px);border-bottom-color:#e8edf4}
+.page-wrap{max-width:1450px}
+.page-heading{padding-bottom:20px;border-bottom:1px solid #e8edf4;margin-bottom:24px}
+.page-heading .eyebrow{color:#6880b0;font-weight:800;letter-spacing:1.35px}
+.page-heading h1{color:#17233c;font-weight:780;letter-spacing:-1.05px}
+.page-heading>div>p:last-child{color:#77849a}
+.date-label{background:#fff;border-color:#e4e9f1;color:#64748b;letter-spacing:.8px}
+.welcome-panel{background:radial-gradient(circle at 85% 20%,rgba(113,151,226,.3),transparent 34%),linear-gradient(120deg,#172f68 0%,#244a98 62%,#315da8 100%);box-shadow:0 16px 35px rgba(27,55,112,.15)}
+.welcome-panel:after{content:"";position:absolute;width:260px;height:260px;border:1px solid rgba(255,255,255,.12);border-radius:50%;right:8%;top:-130px;box-shadow:0 0 0 24px rgba(255,255,255,.035),0 0 0 50px rgba(255,255,255,.025)}
+.welcome-panel>div{position:relative;z-index:1}
+.content-card,.module-placeholder,.info-panel{border-color:var(--stiki-line);box-shadow:var(--stiki-shadow)}
+.content-card{border-radius:15px;padding:26px}
+.content-card>h2,.content-card h2{color:#1d2d49;font-size:18px;font-weight:750;letter-spacing:-.35px}
+.content-card>p{color:#718096;font-size:13px;line-height:1.65}
+.section-heading{margin-top:8px}
+.section-heading h2{font-weight:750;letter-spacing:-.25px}
+.primary-button{background:linear-gradient(120deg,#24458f,#3159a5);box-shadow:0 5px 13px rgba(36,69,143,.16);border-radius:10px;min-height:46px;font-size:13px}
+.primary-button:hover{background:linear-gradient(120deg,#1d397a,#294d96);transform:translateY(-1px);box-shadow:0 8px 18px rgba(36,69,143,.2)}
+.secondary-button{border-color:#dce3ee;background:#fff;color:#3b4b66;border-radius:9px;padding:10px 14px;font-size:12px}
+.secondary-button:hover{background:#f3f6fc;border-color:#bdcbe2;color:#23478f}
+.account-row{border-color:#e6ebf3;border-radius:13px;padding:18px;background:linear-gradient(180deg,#fff,#fcfdff);transition:border-color .18s,box-shadow .18s}
+.account-row:hover{border-color:#ccd7e9;box-shadow:0 7px 18px rgba(25,45,85,.055)}
+.account-main strong{color:#1c2b46;font-size:14px}
+.account-main span{color:#52627c}
+.account-main small{color:#8995a8;line-height:1.6}
+.account-actions{gap:9px}
+.account-create-form{max-width:680px;gap:12px}
+.account-create-form label,.content-card label{font-size:12px;font-weight:700;color:#40516e;margin-top:5px}
+.account-create-form input,.account-create-form select,.content-card input:not([type=checkbox]),.content-card select,.content-card textarea{min-height:44px;border:1px solid #dce3ed;border-radius:9px;padding:10px 13px;background:#fff;color:#1d2d49;transition:border-color .18s,box-shadow .18s}
+.account-create-form input:focus,.account-create-form select:focus,.content-card input:focus,.content-card select:focus,.content-card textarea:focus{border-color:#7390c5;box-shadow:0 0 0 3px rgba(70,105,170,.1);outline:0}
+.form-help,.muted-copy{color:#8290a5;font-size:11px}
+.data-table{border-collapse:separate!important;border-spacing:0;width:100%;font-size:12px}
+.data-table th{background:#f5f7fb;color:#52627c;font-size:10px;letter-spacing:.55px;text-transform:uppercase;border-top:1px solid #e8edf4;border-bottom:1px solid #e8edf4}
+.data-table th:first-child{border-top-left-radius:9px}
+.data-table th:last-child{border-top-right-radius:9px}
+.data-table td{border-bottom:1px solid #edf0f5;color:#40516b;vertical-align:middle}
+.data-table tbody tr:hover{background:#fafbfe}
+.info-panel{background:#fbfcff}
+.status-chip{background:#edf7f1;color:#32734e}
+.workspace-footer{color:#98a3b4}
+.auth-message{font-size:12px;border:1px solid transparent}
+.auth-message.error{background:#fff5f4;border-color:#f5d8d5;color:#a63832}
+.auth-message.success{background:#f0faf4;border-color:#d6efdf;color:#246b45}
+@media(max-width:900px){.sidebar{box-shadow:8px 0 28px rgba(22,39,75,.06)}}
+@media(max-width:680px){
+ .page-heading{gap:12px;padding-bottom:16px}
+ .page-heading h1{letter-spacing:-.7px}
+ .content-card{padding:19px;border-radius:13px}
+ .account-row{padding:15px}
+ .account-actions{width:100%}
+ .account-actions button{min-width:0}
+ .workspace-topbar{backdrop-filter:blur(10px)}
+}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
