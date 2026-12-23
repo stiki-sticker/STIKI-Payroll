@@ -296,7 +296,7 @@ async function renderEmployeesPage() {
             if(status==='INACTIVE') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="REACTIVATE" data-employee-id="'+id+'">Reactivate</button> '+
               '<button class="secondary-button" type="button" data-employee-lifecycle="ARCHIVE" data-employee-id="'+id+'">Archive</button>';
             if(status==='ARCHIVED') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="RESTORE" data-employee-id="'+id+'">Restore</button>';
-          } else actions='—';
+          }
           return '<tr><td style="padding:12px"><strong>'+escapeHtml(employee.fullName||'Unnamed employee')+'</strong><br><small>'+id+'</small></td>' +
             '<td style="padding:12px">'+escapeHtml(employee.departmentName||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.positionTitle||'—')+'</td>' +
             '<td style="padding:12px">'+escapeHtml(employee.employmentType||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.hireDate||'—')+'</td>' +
