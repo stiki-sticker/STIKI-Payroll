@@ -289,6 +289,7 @@ async function renderEmployeesPage() {
           const id=escapeHtml(employee.employeeId||'');
           const status=String(employee.status||'').toUpperCase();
           let actions='';
+          actions += '<button class="secondary-button" type="button" data-employee-view="'+id+'">View Profile</button> ';
           if (canManage) {
             actions += '<button class="secondary-button" type="button" data-employee-edit="'+id+'">Edit</button> ';
             if(status==='ACTIVE') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="DEACTIVATE" data-employee-id="'+id+'">Deactivate</button>';
@@ -331,6 +332,49 @@ async function renderEmployeesPage() {
       } catch(error) {
         alert(error.message || "Employee status could not be changed.");
         lifecycleButton.disabled = false;
+      }
+      return;
+    }
+
+    const viewButton = event.target.closest("[data-employee-view]");
+    if (viewButton) {
+      const employeeId = viewButton.dataset.employeeView;
+      try {
+        const result = await callPayrollApi({action:"listEmployees",sessionToken:session.token});
+        const employee = (Array.isArray(result.employees) ? result.employees : [])
+          .find(item => String(item.employeeId) === String(employeeId));
+        if (!employee) throw new Error("Employee record could not be found.");
+        const profileId = "employee-profile-panel";
+        let profile = $(profileId);
+        if (!profile) {
+          profile = document.createElement("section");
+          profile.id = profileId;
+          profile.className = "content-card";
+          list.parentNode.insertBefore(profile, list);
+        }
+        const fields = [
+          ["Employee ID", employee.employeeId],
+          ["First name", employee.firstName],
+          ["Middle name", employee.middleName],
+          ["Last name", employee.lastName],
+          ["Department", employee.departmentName],
+          ["Department ID", employee.departmentId],
+          ["Position", employee.positionTitle],
+          ["Position ID", employee.positionId],
+          ["Employment type", employee.employmentType],
+          ["Hire date", employee.hireDate],
+          ["Employment status", employee.status]
+        ];
+        profile.innerHTML = '<div class="section-heading" style="margin-top:0"><div><p class="eyebrow">EMPLOYEE PROFILE</p><h2>' +
+          escapeHtml(employee.fullName || "Employee") + '</h2><p>Read-only employee information</p></div>' +
+          '<button class="secondary-button" id="close-employee-profile" type="button">Close</button></div>' +
+          '<div class="detail-grid">' + fields.map(([label,value]) =>
+            '<div><small>' + escapeHtml(label) + '</small><strong>' + escapeHtml(value || "—") + '</strong></div>'
+          ).join("") + '</div>';
+        $("close-employee-profile").addEventListener("click", () => profile.remove());
+        profile.scrollIntoView({behavior:"smooth",block:"start"});
+      } catch (error) {
+        alert(error.message || "Could not open employee profile.");
       }
       return;
     }
