@@ -27,6 +27,11 @@ const APP_CONFIG = Object.freeze({
     DEPARTMENTS: "Departments",
     POSITIONS: "Positions",
     ATTENDANCE: "Attendance",
+    ATTENDANCE_EVENTS: "Attendance_Events",
+    ATTENDANCE_DEVICES: "Attendance_Devices",
+    ATTENDANCE_ADJUSTMENTS: "Attendance_Adjustments",
+    SHIFTS: "Shifts",
+    SHIFT_ASSIGNMENTS: "Shift_Assignments",
     LEAVE_RECORDS: "Leave_Records",
     PAYROLL: "Payroll",
     PAYROLL_DETAILS: "Payroll_Details",
@@ -35,7 +40,9 @@ const APP_CONFIG = Object.freeze({
     HOLIDAYS: "Holidays",
     SETTINGS: "Settings",
     AUDIT_LOGS: "Audit_Logs",
-    SESSIONS: "Sessions"
+    SESSIONS: "Sessions",
+    ARCHIVE_INDEX: "Archive_Index",
+    ARCHIVE_RUN_LOG: "Archive_Run_Log"
   })
 });
 
@@ -63,9 +70,40 @@ const SHEET_HEADERS = Object.freeze({
     "Position_ID", "Position_Title", "Department_ID", "Status"
   ],
 
+  // Retained for compatibility with existing payroll functions.
   Attendance: [
     "Attendance_ID", "Employee_ID", "Work_Date", "Time_In",
     "Time_Out", "Hours_Worked", "Status", "Remarks", "Created_At"
+  ],
+
+  // Append-only source ledger for personal and kiosk clocking events.
+  Attendance_Events: [
+    "Event_ID", "Request_ID", "Employee_ID", "Event_Type",
+    "Event_At", "Work_Date", "Source", "Device_ID",
+    "Actor_User_ID", "Notes", "Created_At"
+  ],
+
+  Attendance_Devices: [
+    "Device_ID", "Device_Name", "Device_Type", "Location",
+    "Status", "Device_Token_Hash", "Created_At", "Created_By",
+    "Last_Seen_At"
+  ],
+
+  Attendance_Adjustments: [
+    "Adjustment_ID", "Employee_ID", "Work_Date", "Field_Name",
+    "Previous_Value", "Requested_Value", "Reason", "Status",
+    "Requested_By", "Reviewed_By", "Reviewed_At", "Created_At"
+  ],
+
+  Shifts: [
+    "Shift_ID", "Shift_Name", "Start_Time", "End_Time",
+    "Break_Minutes", "Grace_Minutes", "Status",
+    "Created_At", "Updated_At"
+  ],
+
+  Shift_Assignments: [
+    "Assignment_ID", "Employee_ID", "Shift_ID", "Effective_From",
+    "Effective_To", "Status", "Created_At", "Created_By"
   ],
 
   Leave_Records: [
@@ -113,5 +151,18 @@ const SHEET_HEADERS = Object.freeze({
   Sessions: [
     "Session_ID", "Token_Hash", "User_ID",
     "Created_At", "Expires_At", "Revoked_At"
+  ],
+
+  // Archive metadata only; archived source rows live in a separate spreadsheet.
+  Archive_Index: [
+    "Archive_ID", "Data_Category", "Source_Sheet", "Archive_Spreadsheet_ID",
+    "Archive_Sheet_Name", "Period_Start", "Period_End", "Record_Count",
+    "Archived_At", "Archived_By", "Verification_Status", "Notes"
+  ],
+
+  Archive_Run_Log: [
+    "Run_ID", "Job_Name", "Started_At", "Completed_At", "Status",
+    "Records_Copied", "Records_Removed", "Archive_Spreadsheet_ID",
+    "Details"
   ]
 });
