@@ -1469,3 +1469,17 @@ table.data-table tbody tr:hover td{background:#f7f7f7!important}
     pointer-events: auto !important;
   }
 }
+
+
+/* Overview welcome hero: preserve white contrast on the black STIKI banner */
+#page-content .welcome-panel,
+#page-content .welcome-panel * {
+  color: #fff !important;
+}
+#page-content .welcome-panel p:not(.eyebrow) {
+  color: #e5e5e5 !important;
+}
+#page-content .welcome-panel .eyebrow,
+#page-content .welcome-panel .welcome-art span {
+  color: #d0d0d0 !important;
+}
