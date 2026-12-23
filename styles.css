@@ -990,3 +990,86 @@ table.data-table tbody tr:hover td{background:#f7f7f7!important}
 #dashboard-view .text-button:hover{
  color:#111!important;background:#eee!important;border-color:#ccc!important;
 }
+
+
+/* Final contrast pass: hero buttons, quick-access labels and icons */
+#page-content .quick-card,
+#page-content .quick-card:visited,
+#page-content .quick-card strong,
+#page-content .quick-card small,
+#page-content .quick-card small span{
+ color:#171717!important;
+}
+#page-content .quick-card:hover strong,
+#page-content .quick-card:hover small,
+#page-content .quick-card:hover small span{
+ color:#000!important;
+}
+#page-content .quick-card .quick-icon,
+#page-content .quick-card .quick-icon *,
+#page-content .module-placeholder-icon,
+#page-content .module-placeholder-icon *,
+#page-content .info-symbol,
+#page-content .info-symbol *{
+ color:#171717!important;
+ fill:currentColor!important;
+ stroke:currentColor!important;
+}
+#page-content .quick-card .quick-icon svg,
+#page-content .module-placeholder-icon svg,
+#page-content .info-symbol svg{
+ color:#171717!important;
+}
+#page-content .quick-card .quick-icon svg path,
+#page-content .quick-card .quick-icon svg line,
+#page-content .quick-card .quick-icon svg circle,
+#page-content .module-placeholder-icon svg path,
+#page-content .module-placeholder-icon svg line,
+#page-content .module-placeholder-icon svg circle{
+ stroke:#171717!important;
+}
+
+/* Hero-like buttons and segmented controls: force readable foregrounds */
+#page-content .employee-filter-tab,
+#page-content .employee-filter-tab span,
+#page-content .filter-tab,
+#page-content .filter-tab *,
+#page-content .tab-button,
+#page-content .tab-button *,
+#page-content .hero-button,
+#page-content .hero-button *,
+#page-content .action-button,
+#page-content .action-button *{
+ color:#222!important;
+}
+#page-content .employee-filter-tab.active,
+#page-content .employee-filter-tab.active *,
+#page-content .filter-tab.active,
+#page-content .filter-tab.active *,
+#page-content .tab-button.active,
+#page-content .tab-button.active *,
+#page-content .hero-button.primary,
+#page-content .hero-button.primary *,
+#page-content .action-button.primary,
+#page-content .action-button.primary *{
+ color:#fff!important;
+}
+#page-content .employee-filter-count{
+ color:#333!important;background:#ddd!important;
+}
+#page-content .employee-filter-tab.active .employee-filter-count{
+ color:#fff!important;background:#444!important;
+}
+
+/* Keep all button icons aligned with their button's text color */
+#dashboard-view button svg,
+#dashboard-view button .icon,
+#dashboard-view button .button-icon{
+ color:currentColor!important;
+}
+#dashboard-view button svg path,
+#dashboard-view button svg line,
+#dashboard-view button svg circle,
+#dashboard-view button svg rect{
+ stroke:currentColor!important;
+}
