@@ -8,10 +8,14 @@
 
 function handleEmployeeApiAction_(action, body) {
   const authenticatedUser = requireAuthenticatedUser_(body.sessionToken);
-  requireAdminOrDeveloper_(authenticatedUser);
+  const currentUser = requireAdminOrDeveloper_(authenticatedUser);
 
   if (action === "listEmployees") {
-    return { ok: true, employees: listEmployees_() };
+    return {
+      ok: true,
+      employees: listEmployees_(),
+      canEditEmployees: currentUser.role === APP_CONFIG.ROLES.DEVELOPER || currentUser.canEditEmployees === true
+    };
   }
 
   if (action === "getEmployeeFormOptions") {
@@ -21,6 +25,17 @@ function handleEmployeeApiAction_(action, body) {
   if (action === "createEmployee") {
     const actor = buildActorContext_(authenticatedUser);
     return createEmployee_(actor, body.employee || {});
+  }
+
+  if (action === "getEmployeeForEdit") {
+    requireEmployeeEditPermission_(authenticatedUser);
+    return getEmployeeForEdit_(body.employeeId);
+  }
+
+  if (action === "updateEmployee") {
+    const actor = buildActorContext_(authenticatedUser);
+    requireEmployeeEditPermission_(authenticatedUser);
+    return updateEmployee_(actor, body.employeeId, body.employee || {});
   }
 
   throw new Error("Employee action not available.");
@@ -372,4 +387,81 @@ function employeeDirectoryDate_(value) {
     return Utilities.formatDate(value, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
   }
   return String(value).trim();
+}
+
+
+/** Updates an existing employee record; permission is rechecked on the server. */
+function updateEmployee_(actor, employeeId, data) {
+  const currentActor = assertActor_(actor);
+  const authenticated = getUserById_(currentActor.userId);
+  if (currentActor.role === APP_CONFIG.ROLES.ADMIN && !authenticated.canEditEmployees) {
+    throw new Error("You do not have permission to edit employee records.");
+  }
+  const id = normalizeEmployeeId_(employeeId);
+  if (!id) throw new Error("Employee ID is required.");
+  const employee = {
+    firstName: employeeDirectoryText_(data.firstName), middleName: employeeDirectoryText_(data.middleName),
+    lastName: employeeDirectoryText_(data.lastName), email: employeeDirectoryText_(data.email).toLowerCase(),
+    mobile: employeeDirectoryText_(data.mobile), departmentId: employeeDirectoryText_(data.departmentId),
+    positionId: employeeDirectoryText_(data.positionId), employmentType: employeeDirectoryText_(data.employmentType).toUpperCase(),
+    hireDate: employeeDirectoryText_(data.hireDate), basicSalary: data.basicSalary === "" || data.basicSalary == null ? "" : Number(data.basicSalary),
+    status: employeeDirectoryText_(data.status).toUpperCase()
+  };
+  if (!employee.firstName || !employee.lastName) throw new Error("First name and last name are required.");
+  if (employee.firstName.length > 100 || employee.middleName.length > 100 || employee.lastName.length > 100) throw new Error("Name fields must be 100 characters or fewer.");
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(employee.email) || employee.email.length > 254) throw new Error("Enter a valid employee email address.");
+  if (!employee.departmentId || !employee.positionId) throw new Error("Select a department and position.");
+  if (![ "FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL" ].includes(employee.employmentType)) throw new Error("Select a valid employment type.");
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) || isNaN(new Date(employee.hireDate + "T00:00:00").getTime())) throw new Error("Enter a valid hire date.");
+  if (employee.basicSalary !== "" && (!Number.isFinite(employee.basicSalary) || employee.basicSalary < 0)) throw new Error("Basic salary must be a valid non-negative amount.");
+  if (![ "ACTIVE", "INACTIVE" ].includes(employee.status)) throw new Error("Select a valid employee status.");
+
+  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Updated_At"]);
+  const lock = LockService.getScriptLock(); lock.waitLock(10000);
+  let rowNumber;
+  try {
+    const freshActor = assertActor_(actor);
+    const freshUser = getUserById_(freshActor.userId);
+    if (freshActor.role === APP_CONFIG.ROLES.ADMIN && !freshUser.canEditEmployees) throw new Error("Employee edit permission has been revoked.");
+    validateEmployeeDepartmentPosition_(employee.departmentId, employee.positionId);
+    const values = sheet.getDataRange().getValues();
+    let originalEmail = "";
+    for (let i=1;i<values.length;i++) {
+      const existingId = normalizeEmployeeId_(values[i][map.Employee_ID]);
+      if (existingId === id) originalEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
+      if (existingId === id) { if (rowNumber) throw new Error("Duplicate Employee_ID detected."); rowNumber=i+1; }
+      const existingEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
+      if (existingId !== id && existingEmail && existingEmail === employee.email) throw new Error("Another employee record already uses this email address.");
+    }
+    if (!rowNumber) throw new Error("Employee record not found.");
+    if (originalEmail && originalEmail !== employee.email && getUserByEmployeeId_(id)) throw new Error("This employee email is linked to a sign-in account. Update the Firebase account email workflow before changing it here.");
+    const set = (column, value) => sheet.getRange(rowNumber, map[column]+1).setValue(value);
+    set("First_Name",employee.firstName); set("Middle_Name",employee.middleName); set("Last_Name",employee.lastName);
+    set("Email",employee.email); set("Mobile",employee.mobile); set("Department_ID",employee.departmentId); set("Position_ID",employee.positionId);
+    set("Employment_Type",employee.employmentType); set("Hire_Date",new Date(employee.hireDate+"T00:00:00"));
+    set("Basic_Salary",employee.basicSalary); set("Status",employee.status); set("Updated_At",new Date());
+  } finally { lock.releaseLock(); }
+  writeAuditLog_(currentActor.userId,currentActor.role,"UPDATE_EMPLOYEE","EMPLOYEE",id,{departmentId:employee.departmentId,positionId:employee.positionId});
+  return {ok:true,employeeId:id,message:"Employee record updated successfully."};
+}
+
+
+/** Returns edit-form fields only after the edit permission has been verified. */
+function getEmployeeForEdit_(employeeId) {
+  const id = normalizeEmployeeId_(employeeId);
+  if (!id) throw new Error("Employee ID is required.");
+  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status"]);
+  const values = sheet.getDataRange().getValues();
+  let found = null;
+  for (let i=1;i<values.length;i++) if (normalizeEmployeeId_(values[i][map.Employee_ID])===id) {
+    if (found) throw new Error("Duplicate Employee_ID detected.");
+    const row=values[i];
+    found={employeeId:id,firstName:employeeDirectoryText_(row[map.First_Name]),middleName:employeeDirectoryText_(row[map.Middle_Name]),lastName:employeeDirectoryText_(row[map.Last_Name]),email:employeeDirectoryText_(row[map.Email]),mobile:employeeDirectoryText_(row[map.Mobile]),departmentId:employeeDirectoryText_(row[map.Department_ID]),positionId:employeeDirectoryText_(row[map.Position_ID]),employmentType:employeeDirectoryText_(row[map.Employment_Type]),hireDate:employeeDirectoryDate_(row[map.Hire_Date]),basicSalary:row[map.Basic_Salary] === "" ? "" : row[map.Basic_Salary],status:normalizeStatus_(row[map.Status])};
+  }
+  if (!found) throw new Error("Employee record not found.");
+  return {ok:true,employee:found};
 }

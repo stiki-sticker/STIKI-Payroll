@@ -59,3 +59,14 @@ function buildActorContext_(authenticatedUser) {
     role: String(current.role).trim().toUpperCase()
   };
 }
+
+
+/** Server-side employee edit permission: Developer bypass; Admin requires explicit grant. */
+function requireEmployeeEditPermission_(user) {
+  const current = requireAdminOrDeveloper_(user);
+  if (String(current.role).trim().toUpperCase() === APP_CONFIG.ROLES.DEVELOPER) return current;
+  if (current.role !== APP_CONFIG.ROLES.ADMIN || current.canEditEmployees !== true) {
+    throw new Error("You do not have permission to edit employee records.");
+  }
+  return current;
+}

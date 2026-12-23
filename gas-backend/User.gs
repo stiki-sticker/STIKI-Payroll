@@ -97,7 +97,8 @@ function getUserByEmployeeId_(employeeId) {
     status: normalizeStatus_(row[map.Status]),
     mustChangePassword:
       row[map.Must_Change_Password] === true ||
-      String(row[map.Must_Change_Password]).toUpperCase() === "TRUE"
+      String(row[map.Must_Change_Password]).toUpperCase() === "TRUE",
+    canEditEmployees: map.Can_Edit_Employees !== undefined && (row[map.Can_Edit_Employees] === true || String(row[map.Can_Edit_Employees]).toUpperCase() === "TRUE")
   };
 }
 
@@ -141,7 +142,8 @@ function getUserById_(userId) {
     status: normalizeStatus_(row[map.Status]),
     mustChangePassword:
       row[map.Must_Change_Password] === true ||
-      String(row[map.Must_Change_Password]).toUpperCase() === "TRUE"
+      String(row[map.Must_Change_Password]).toUpperCase() === "TRUE",
+    canEditEmployees: map.Can_Edit_Employees !== undefined && (row[map.Can_Edit_Employees] === true || String(row[map.Can_Edit_Employees]).toUpperCase() === "TRUE")
   };
 }
 
@@ -300,6 +302,7 @@ function createUserAccount_(actor, data) {
     row[map.Role] = role;
     row[map.Status] = APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
     row[map.Must_Change_Password] = true;
+    if (map.Can_Edit_Employees !== undefined) row[map.Can_Edit_Employees] = false;
     row[map.Failed_Login_Attempts] = 0;
     row[map.Locked_Until] = "";
     row[map.Last_Login_At] = "";
@@ -476,4 +479,33 @@ function setUserStatus_(actor, targetUserId, newStatus) {
     userId: target.userId,
     status: status
   };
+}
+
+
+/** Developer-only permission toggle for administrator employee editing. */
+function setEmployeeEditPermission_(actor, targetUserId, enabled) {
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  let currentActor, target;
+  try {
+    currentActor = assertActor_(actor);
+    if (currentActor.role !== APP_CONFIG.ROLES.DEVELOPER) throw new Error("Only the System Developer can change employee edit permissions.");
+    target = getUserById_(targetUserId);
+    if (!target) throw new Error("Target account not found.");
+    if (target.role !== APP_CONFIG.ROLES.ADMIN) throw new Error("Employee edit permission can only be assigned to Admin accounts.");
+    const sheet = getUsersSheet_();
+    let map = getHeaderMap_(sheet);
+    if (map.Can_Edit_Employees === undefined) {
+      const newColumn = sheet.getLastColumn() + 1;
+      sheet.getRange(1, newColumn).setValue("Can_Edit_Employees");
+      map = getHeaderMap_(sheet);
+    }
+    requireColumns_(map, ["Can_Edit_Employees", "Updated_At"]);
+    const value = enabled === true || String(enabled).toUpperCase() === "TRUE";
+    sheet.getRange(target.rowNumber, map.Can_Edit_Employees + 1).setValue(value);
+    sheet.getRange(target.rowNumber, map.Updated_At + 1).setValue(new Date());
+    target.canEditEmployees = value;
+  } finally { lock.releaseLock(); }
+  writeAuditLog_(currentActor.userId, currentActor.role, "SET_EMPLOYEE_EDIT_PERMISSION", "USER", target.userId, { enabled: target.canEditEmployees });
+  return { ok: true, userId: target.userId, canEditEmployees: target.canEditEmployees };
 }

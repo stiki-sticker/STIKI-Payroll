@@ -32,11 +32,12 @@ function handleAccountApiAction_(action, body) {
   }
 
   if (action === "setUserStatus") {
-    return setUserStatus_(
-      actor,
-      body.targetUserId,
-      body.status
-    );
+    return setUserStatus_(actor, body.targetUserId, body.status);
+  }
+
+  if (action === "setEmployeeEditPermission") {
+    requireDeveloper_(authenticatedUser);
+    return setEmployeeEditPermission_(actor, body.targetUserId, body.enabled);
   }
 
   throw new Error("Account action not available.");
@@ -84,6 +85,7 @@ function listUserAccounts_(actor) {
       role: role,
       status: normalizeStatus_(row[map.Status]),
       mustChangePassword: mustChangePassword,
+      canEditEmployees: map.Can_Edit_Employees !== undefined && (row[map.Can_Edit_Employees] === true || String(row[map.Can_Edit_Employees]).toUpperCase() === "TRUE"),
       createdAt: row[map.Created_At] instanceof Date
         ? row[map.Created_At].toISOString()
         : String(row[map.Created_At] || ""),

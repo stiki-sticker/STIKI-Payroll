@@ -45,7 +45,7 @@ const SHEET_HEADERS = Object.freeze({
     "Created_At", "Created_By", "Password_Hash", "Password_Salt",
     "Must_Change_Password", "Failed_Login_Attempts", "Locked_Until",
     "Last_Login_At", "Updated_At", "Firebase_UID", "Email",
-    "Email_Verified"
+    "Email_Verified", "Can_Edit_Employees"
   ],
 
   Employees: [
