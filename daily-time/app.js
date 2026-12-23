@@ -94,7 +94,7 @@ loginForm.addEventListener("submit",async event=>{
   const userId=$("user-id").value.trim();
   const password=$("password").value;
   if(!/^\d{1,12}$/.test(userId)) return showMessage(loginMessage,"Enter the numbers after STIKI-. Example: 0001.",true);
-  if(password.length<6||password.length>12) return showMessage(loginMessage,"Your password must be 6 to 12 characters.",true);
+  if(password.length<1||password.length>128) return showMessage(loginMessage,"Enter a password of up to 128 characters.",true);
   const button=$("sign-in-button");
   button.disabled=true;button.textContent="Signing in…";loginMessage.hidden=true;
   try{
