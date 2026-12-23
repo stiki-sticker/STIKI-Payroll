@@ -120,7 +120,9 @@ function dispatchApiAction_(action, body) {
   const employeeActions = [
     "listEmployees",
     "getEmployeeFormOptions",
-    "createEmployee"
+    "createEmployee",
+    "getEmployeeForEdit",
+    "updateEmployee"
   ];
 
   if (employeeActions.includes(action)) {
@@ -132,7 +134,8 @@ function dispatchApiAction_(action, body) {
     "listUserAccounts",
     "createUserAccount",
     "resetUserPassword",
-    "setUserStatus"
+    "setUserStatus",
+    "setEmployeeEditPermission"
   ];
 
   if (accountActions.includes(action)) {
