@@ -141,9 +141,12 @@ async function renderAccountsPage() {
         const active = status === "ACTIVE";
         const userId = escapeHtml(account.userId || "");
         const own = account.userId === activeUser?.userId;
-        const actions = own ? "" :
+        const permissionToggle = role === "DEVELOPER" && account.role === "ADMIN"
+          ? '<button class="secondary-button" type="button" data-account-action="permission" data-enabled="' + (account.canEditEmployees ? "false" : "true") + '" data-user-id="' + userId + '">' + (account.canEditEmployees ? "Revoke employee editing" : "Allow employee editing") + '</button>'
+          : "";
+        const actions = (own ? "" :
           '<div class="account-actions"><button class="secondary-button" type="button" data-account-action="reset" data-user-id="' + userId + '">Send password reset</button>' +
-          '<button class="secondary-button" type="button" data-account-action="status" data-status="' + (active ? "INACTIVE" : "ACTIVE") + '" data-user-id="' + userId + '">' + (active ? "Deactivate" : "Activate") + '</button></div>';
+          '<button class="secondary-button" type="button" data-account-action="status" data-status="' + (active ? "INACTIVE" : "ACTIVE") + '" data-user-id="' + userId + '">' + (active ? "Deactivate" : "Activate") + '</button>' + permissionToggle + '</div>');
         return '<article class="account-row"><div class="account-main"><strong>' + escapeHtml(account.employeeId || "No employee ID") +
           '</strong><span>' + escapeHtml(account.role || "UNKNOWN") + ' · ' + escapeHtml(status || "UNKNOWN") +
           '</span><small>Created: ' + escapeHtml(account.createdAt || "—") + ' · Last login: ' + escapeHtml(account.lastLoginAt || "—") +
@@ -237,6 +240,7 @@ async function renderEmployeesPage() {
       const departments = Array.isArray(result.departments) ? result.departments : [];
       positions = Array.isArray(result.positions) ? result.positions : [];
       const employmentTypes = Array.isArray(result.employmentTypes) ? result.employmentTypes : [];
+      window.__stikiEmployeeDepartments = departments;
       departmentSelect.innerHTML = '<option value="">Select a department</option>' +
         departments.map(item => '<option value="' + escapeHtml(item.departmentId) + '">' +
           escapeHtml(item.departmentName) + '</option>').join("");
@@ -274,7 +278,7 @@ async function renderEmployeesPage() {
         '<thead><tr><th style="text-align:left;padding:12px">Employee</th>' +
         '<th style="text-align:left;padding:12px">Department</th><th style="text-align:left;padding:12px">Position</th>' +
         '<th style="text-align:left;padding:12px">Employment type</th><th style="text-align:left;padding:12px">Hire date</th>' +
-        '<th style="text-align:left;padding:12px">Status</th></tr></thead><tbody>' +
+        '<th style="text-align:left;padding:12px">Status</th><th style="text-align:left;padding:12px">Actions</th></tr></thead><tbody>' +
         employees.map(employee => '<tr><td style="padding:12px"><strong>' +
           escapeHtml(employee.fullName || "Unnamed employee") + '</strong><br><small>' +
           escapeHtml(employee.employeeId || "") + '</small></td><td style="padding:12px">' +
@@ -282,7 +286,9 @@ async function renderEmployeesPage() {
           escapeHtml(employee.positionTitle || "—") + '</td><td style="padding:12px">' +
           escapeHtml(employee.employmentType || "—") + '</td><td style="padding:12px">' +
           escapeHtml(employee.hireDate || "—") + '</td><td style="padding:12px">' +
-          escapeHtml(employee.status || "—") + '</td></tr>').join("") +
+          escapeHtml(employee.status || "—") + '</td><td style="padding:12px">' +
+          (result.canEditEmployees ? '<button class="secondary-button" type="button" data-employee-edit="' + escapeHtml(employee.employeeId) + '">Edit</button>' : '—') +
+          '</td></tr>').join("") +
         '</tbody></table></div>';
     } catch (error) {
       list.innerHTML = "";
@@ -291,6 +297,69 @@ async function renderEmployeesPage() {
       directoryMessage.hidden = false;
     }
   }
+
+  list.addEventListener("click", async event => {
+    const editButton = event.target.closest("[data-employee-edit]");
+    if (!editButton) return;
+    const employeeId = editButton.dataset.employeeEdit;
+    try {
+      const result = await callPayrollApi({action:"listEmployees",sessionToken:session.token});
+      const employee = (result.employees || []).find(item => item.employeeId === employeeId);
+      if (!employee || !result.canEditEmployees) throw new Error("Employee editing is not authorized.");
+      const editorId = "employee-edit-panel";
+      let panel = $(editorId);
+      if (!panel) {
+        panel = document.createElement("section");
+        panel.id = editorId;
+        panel.className = "content-card";
+        list.parentNode.insertBefore(panel, list);
+      }
+      panel.innerHTML = '<h3>Edit employee · ' + escapeHtml(employee.employeeId) + '</h3>' +
+        '<form id="employee-edit-form"><div class="detail-grid">' +
+        '<div><label>First name *</label><input name="firstName" required maxlength="100"></div>' +
+        '<div><label>Middle name</label><input name="middleName" maxlength="100"></div>' +
+        '<div><label>Last name *</label><input name="lastName" required maxlength="100"></div>' +
+        '<div><label>Email *</label><input name="email" type="email" required maxlength="254"></div>' +
+        '<div><label>Mobile</label><input name="mobile" maxlength="40"></div>' +
+        '<div><label>Department *</label><select name="departmentId" required></select></div>' +
+        '<div><label>Position *</label><select name="positionId" required></select></div>' +
+        '<div><label>Employment type *</label><select name="employmentType" required></select></div>' +
+        '<div><label>Hire date *</label><input name="hireDate" type="date" required></div>' +
+        '<div><label>Basic salary</label><input name="basicSalary" type="number" min="0" step="0.01"></div>' +
+        '<div><label>Status *</label><select name="status"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></div>' +
+        '</div><p id="employee-edit-message" class="auth-message" role="status" hidden></p>' +
+        '<button class="primary-button" type="submit">Save changes</button> <button class="secondary-button" id="cancel-employee-edit" type="button">Cancel</button></form>';
+      const editForm = $("employee-edit-form");
+      const set = (name,value) => { editForm.elements[name].value = value || ""; };
+      set("firstName",employee.firstName); set("middleName",employee.middleName); set("lastName",employee.lastName);
+      set("email",employee.email || ""); set("mobile",employee.mobile || ""); set("hireDate",employee.hireDate);
+      set("basicSalary",employee.basicSalary); set("status",employee.status);
+      editForm.elements.departmentId.innerHTML = departmentsForEdit();
+      function departmentsForEdit(){return '<option value="">Select department</option>'+ (window.__stikiEmployeeDepartments || []).map(x=>'<option value="'+escapeHtml(x.departmentId)+'">'+escapeHtml(x.departmentName)+'</option>').join("");}
+      editForm.elements.departmentId.value = employee.departmentId;
+      editForm.elements.positionId.innerHTML = positions.filter(x=>x.departmentId===employee.departmentId).map(x=>'<option value="'+escapeHtml(x.positionId)+'">'+escapeHtml(x.positionTitle)+'</option>').join("");
+      editForm.elements.positionId.value = employee.positionId;
+      editForm.elements.employmentType.innerHTML = ["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].map(x=>'<option value="'+x+'">'+x.replace(/_/g," ")+'</option>').join("");
+      editForm.elements.employmentType.value = employee.employmentType;
+      editForm.elements.departmentId.addEventListener("change",()=> {
+        const dept=editForm.elements.departmentId.value;
+        editForm.elements.positionId.innerHTML=positions.filter(x=>x.departmentId===dept).map(x=>'<option value="'+escapeHtml(x.positionId)+'">'+escapeHtml(x.positionTitle)+'</option>').join("");
+      });
+      $("cancel-employee-edit").addEventListener("click",()=>panel.remove());
+      editForm.addEventListener("submit",async submitEvent=>{
+        submitEvent.preventDefault();
+        const save=editForm.querySelector('button[type="submit"]'); save.disabled=true;
+        const payload=Object.fromEntries(new FormData(editForm).entries());
+        try {
+          await callPayrollApi({action:"updateEmployee",sessionToken:session.token,employeeId:employee.employeeId,employee:payload});
+          panel.remove(); await loadEmployees();
+        } catch(err) {
+          const note=$("employee-edit-message"); note.textContent=err.message||"Could not save employee changes."; note.className="auth-message error"; note.hidden=false; save.disabled=false;
+        }
+      });
+      panel.scrollIntoView({behavior:"smooth",block:"start"});
+    } catch (error) { alert(error.message || "Could not open employee editor."); }
+  });
 
   departmentSelect.addEventListener("change", updatePositions);
   form.addEventListener("submit", async event => {
@@ -429,6 +498,10 @@ $("page-content").addEventListener("click", async event => {
     const status = button.dataset.status;
     if (!confirm((status === "ACTIVE" ? "Activate" : "Deactivate") + " this account?")) return;
     payload = { action: "setUserStatus", targetUserId: targetUserId, status: status };
+  } else if (button.dataset.accountAction === "permission") {
+    const enabled = button.dataset.enabled === "true";
+    if (!confirm((enabled ? "Allow" : "Revoke") + " this administrator's ability to edit employee records?")) return;
+    payload = { action: "setEmployeeEditPermission", targetUserId: targetUserId, enabled: enabled };
   } else return;
   button.disabled = true;
   try {
