@@ -262,7 +262,8 @@ function createEmployee_(actor, data) {
     email: employee.email,
     status: APP_CONFIG.ACCOUNT_STATUS.ACTIVE,
     emailVerificationSent: account.emailVerificationSent === true,
-    passwordSetupEmailSent: account.passwordSetupEmailSent === true
+    passwordSetupEmailSent: account.passwordSetupEmailSent === true,
+    brandedInvitationEmailSent: account.brandedInvitationEmailSent === true
   };
 }
 
