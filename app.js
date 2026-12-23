@@ -547,7 +547,7 @@ async function renderEmployeesPage() {
             }
           }
         };
-        modal.addEventListener("click", modalEvent => {
+        modal.addEventListener("click", async modalEvent => {
           if (modalEvent.target === modal || modalEvent.target.closest(".employee-modal-close,.employee-modal-done")) {
             closeModal();
             return;
