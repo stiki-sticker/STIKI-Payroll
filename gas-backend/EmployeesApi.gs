@@ -390,9 +390,79 @@ function employeeDirectoryDate_(value) {
 }
 
 
+
+/**
+ * Employee lifecycle transitions. Records are never deleted.
+ * ACTIVE -> INACTIVE -> ARCHIVED; restore returns ARCHIVED to INACTIVE.
+ */
+function updateEmployeeLifecycle_(actor, employeeId, action) {
+  const id = normalizeEmployeeId_(employeeId);
+  const command = employeeDirectoryText_(action).toUpperCase();
+  if (!id) throw new Error("Employee ID is required.");
+  if (!["DEACTIVATE", "REACTIVATE", "ARCHIVE", "RESTORE"].includes(command)) {
+    throw new Error("Invalid employee lifecycle action.");
+  }
+
+  const authenticated = getUserById_(actor.userId);
+  if (actor.role === APP_CONFIG.ROLES.ADMIN && !authenticated.canEditEmployees) {
+    throw new Error("You do not have permission to manage employee records.");
+  }
+  if (![APP_CONFIG.ROLES.ADMIN, APP_CONFIG.ROLES.DEVELOPER].includes(actor.role)) {
+    throw new Error("You are not authorized to manage employee records.");
+  }
+
+  const transitions = {
+    DEACTIVATE: { from: "ACTIVE", to: "INACTIVE", audit: "DEACTIVATE_EMPLOYEE" },
+    REACTIVATE: { from: "INACTIVE", to: "ACTIVE", audit: "REACTIVATE_EMPLOYEE" },
+    ARCHIVE: { from: "INACTIVE", to: "ARCHIVED", audit: "ARCHIVE_EMPLOYEE" },
+    RESTORE: { from: "ARCHIVED", to: "INACTIVE", audit: "RESTORE_EMPLOYEE" }
+  };
+  const transition = transitions[command];
+  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Employee_ID", "Status", "Updated_At"]);
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const freshActor = assertActor_(actor);
+    const freshUser = getUserById_(freshActor.userId);
+    if (freshActor.role === APP_CONFIG.ROLES.ADMIN && !freshUser.canEditEmployees) {
+      throw new Error("Employee management permission has been revoked.");
+    }
+    const values = sheet.getDataRange().getValues();
+    let rowNumber = 0;
+    for (let i = 1; i < values.length; i++) {
+      if (normalizeEmployeeId_(values[i][map.Employee_ID]) !== id) continue;
+      if (rowNumber) throw new Error("Duplicate Employee_ID detected.");
+      rowNumber = i + 1;
+      const currentStatus = normalizeStatus_(values[i][map.Status]);
+      if (currentStatus !== transition.from) {
+        if (command === "ARCHIVE" && currentStatus === "ACTIVE") {
+          throw new Error("An employee must be INACTIVE before they can be archived.");
+        }
+        throw new Error("This action requires employee status " + transition.from + ". Current status: " + currentStatus + ".");
+      }
+    }
+    if (!rowNumber) throw new Error("Employee record not found.");
+    sheet.getRange(rowNumber, map.Status + 1).setValue(transition.to);
+    sheet.getRange(rowNumber, map.Updated_At + 1).setValue(new Date());
+  } finally {
+    lock.releaseLock();
+  }
+
+  writeAuditLog_(actor.userId, actor.role, transition.audit, "EMPLOYEE", id, {
+    previousStatus: transition.from,
+    newStatus: transition.to
+  });
+  return { ok: true, employeeId: id, status: transition.to, message: "Employee status updated successfully." };
+}
+
 /** Updates an existing employee record; permission is rechecked on the server. */
 function updateEmployee_(actor, employeeId, data) {
   const currentActor = assertActor_(actor);
+  if (data && data.lifecycleAction) {
+    return updateEmployeeLifecycle_(currentActor, employeeId, data.lifecycleAction);
+  }
   const authenticated = getUserById_(currentActor.userId);
   if (currentActor.role === APP_CONFIG.ROLES.ADMIN && !authenticated.canEditEmployees) {
     throw new Error("You do not have permission to edit employee records.");
