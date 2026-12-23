@@ -76,8 +76,8 @@ The new sheets are added through the existing setupDatabase() migration, which p
 3. Implement shift definitions and employee shift assignments. (Source added; not deployed.)
 4. Add verified archive service for attendance (15 days), closed leave (one calendar month) and audit logs (30 days). (Source added; archive database and triggers not configured.)
 5. Extend the version-controlled Cloudflare gateway allowlist for attendance, shift and archive actions. (Source updated; live Worker not deployed.)
-6. Build the separate Daily Time PWA with personal mode first, then authorized kiosk mode.
-7. Build the main Attendance dashboard, shift assignment UI and biometric import workflow after a sample Deli E3960 export is available.
+6. Build the separate Daily Time PWA with personal mode first, then authorized kiosk mode. (Personal-mode source added under daily-time/; not deployed.)
+7. Build the main Attendance dashboard and biometric import workflow after a sample Deli E3960 export is available.
 8. Test duplicate submissions, offline behavior, invalid transitions, disabled devices, inactive employees, session expiry, archive verification and audit history before production use.
 
 ## Current implementation boundary
