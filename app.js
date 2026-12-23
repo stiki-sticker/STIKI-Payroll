@@ -464,7 +464,7 @@ async function renderEmployeesPage() {
         const payload=Object.fromEntries(new FormData(editForm).entries());
         try {
           await callPayrollApi({action:"updateEmployee",sessionToken:session.token,employeeId:employee.employeeId,employee:payload});
-          panel.remove(); await loadEmployees();
+          panel.remove(); employeeRecords = null; await loadEmployees();
         } catch(err) {
           const note=$("employee-edit-message"); note.textContent=err.message||"Could not save employee changes."; note.className="auth-message error"; note.hidden=false; save.disabled=false;
         }
