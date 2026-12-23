@@ -64,6 +64,11 @@ function handleArchiveApiAction_(action, body) {
   throw new Error("Archive action not available.");
 }
 
+/** Public manual diagnostic; safe to run from the Apps Script editor. */
+function checkArchiveStatus() {
+  return getArchiveStatus_();
+}
+
 function getArchiveStatus_() {
   const properties = PropertiesService.getScriptProperties();
   const id = properties.getProperty(ARCHIVE_CONFIG.PROPERTY_KEY);
