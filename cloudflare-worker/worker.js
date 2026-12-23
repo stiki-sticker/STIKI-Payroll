@@ -43,6 +43,9 @@ const API_ACTIONS = [
   "saveShift",
   "assignShift",
   "listShiftAssignments",
+  "listWorkSchedules",
+  "saveWorkSchedule",
+  "bulkSaveWorkSchedule",
   "getArchiveStatus",
   "runArchiveNow"
 ];
