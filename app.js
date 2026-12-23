@@ -561,9 +561,81 @@ async function renderEmployeesPage() {
             return;
           }
           if (action === "edit") {
-            closeModal();
-            const editTrigger = list.querySelector('[data-employee-edit="' + CSS.escape(employeeId) + '"]');
-            if (editTrigger) editTrigger.click();
+            actionButton.disabled = true;
+            try {
+              const editResult = await callPayrollApi({action:"getEmployeeForEdit",sessionToken:session.token,employeeId});
+              const editable = editResult.employee;
+              if (!editable) throw new Error("Employee editing is not authorized.");
+              const profileBody = modal.querySelector(".employee-modal-body");
+              const actionsSection = modal.querySelector(".employee-profile-action-section");
+              if (actionsSection) actionsSection.hidden = true;
+              const makeInput = (label,name,value,type="text",required=false) =>
+                '<div class="employee-inline-edit-field"><label for="profile-edit-'+name+'">'+label+(required?' *':'')+'</label><input id="profile-edit-'+name+'" name="'+name+'" type="'+type+'" value="'+escapeHtml(value ?? '')+'" '+(required?'required':'')+'></div>';
+              profileBody.innerHTML =
+                '<form id="employee-inline-edit-form" class="employee-inline-edit-form"><div class="employee-profile-section-heading"><div><h3>Edit employee information</h3><p>Update details directly in this profile</p></div></div>' +
+                '<div class="employee-edit-grid">' +
+                makeInput("First name","firstName",editable.firstName,"text",true) +
+                makeInput("Middle name","middleName",editable.middleName) +
+                makeInput("Last name","lastName",editable.lastName,"text",true) +
+                makeInput("Email","email",editable.email,"email",true) +
+                makeInput("Mobile","mobile",editable.mobile) +
+                '<div class="employee-inline-edit-field"><label for="profile-edit-departmentId">Department *</label><select id="profile-edit-departmentId" name="departmentId" required></select></div>' +
+                '<div class="employee-inline-edit-field"><label for="profile-edit-positionId">Position *</label><select id="profile-edit-positionId" name="positionId" required></select></div>' +
+                '<div class="employee-inline-edit-field"><label for="profile-edit-employmentType">Employment type *</label><select id="profile-edit-employmentType" name="employmentType" required></select></div>' +
+                makeInput("Hire date","hireDate",editable.hireDate,"date",true) +
+                makeInput("Basic salary","basicSalary",editable.basicSalary,"number") +
+                '</div><p id="employee-inline-edit-message" class="auth-message" role="status" hidden></p></form>';
+              const inlineForm = profileBody.querySelector("#employee-inline-edit-form");
+              const departmentField = inlineForm.elements.departmentId;
+              const positionField = inlineForm.elements.positionId;
+              const typeField = inlineForm.elements.employmentType;
+              departmentField.innerHTML = '<option value="">Select department</option>' +
+                (window.__stikiEmployeeDepartments||[]).map(x=>'<option value="'+escapeHtml(x.departmentId)+'">'+escapeHtml(x.departmentName)+'</option>').join("");
+              departmentField.value = editable.departmentId || "";
+              const fillPositions = () => {
+                const dept = departmentField.value;
+                positionField.innerHTML = '<option value="">Select position</option>' +
+                  positions.filter(x=>x.departmentId===dept).map(x=>'<option value="'+escapeHtml(x.positionId)+'">'+escapeHtml(x.positionTitle)+'</option>').join("");
+              };
+              fillPositions();
+              positionField.value = editable.positionId || "";
+              typeField.innerHTML = ["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].map(x=>'<option value="'+x+'">'+x.replace(/_/g," ")+'</option>').join("");
+              typeField.value = editable.employmentType || "";
+              departmentField.addEventListener("change",()=>{fillPositions();});
+              modal.querySelector(".employee-modal-footer").innerHTML =
+                '<button class="secondary-button employee-inline-edit-cancel" type="button">Cancel</button>' +
+                '<button class="primary-button employee-inline-edit-save" type="submit" form="employee-inline-edit-form">Save changes</button>';
+              modal.querySelector(".employee-inline-edit-cancel").addEventListener("click",()=>{
+                closeModal();
+                if (viewButton.isConnected) viewButton.click();
+              });
+              inlineForm.addEventListener("submit",async submitEvent=>{
+                submitEvent.preventDefault();
+                const saveButton = modal.querySelector(".employee-inline-edit-save");
+                saveButton.disabled = true;
+                saveButton.textContent = "Saving…";
+                const payload = Object.fromEntries(new FormData(inlineForm).entries());
+                try {
+                  await callPayrollApi({action:"updateEmployee",sessionToken:session.token,employeeId:editable.employeeId,employee:payload});
+                  employeeRecords = null;
+                  await loadEmployees();
+                  closeModal();
+                  if (viewButton.isConnected) viewButton.click();
+                } catch (saveError) {
+                  const note = inlineForm.querySelector("#employee-inline-edit-message");
+                  note.textContent = saveError.message || "Could not save employee changes.";
+                  note.className = "auth-message error";
+                  note.hidden = false;
+                  saveButton.disabled = false;
+                  saveButton.textContent = "Save changes";
+                }
+              });
+              profileBody.scrollTop = 0;
+              inlineForm.elements.firstName.focus();
+            } catch (editError) {
+              alert(editError.message || "Could not load employee details for editing.");
+              actionButton.disabled = false;
+            }
             return;
           }
           const lifecycleTrigger = list.querySelector('[data-employee-lifecycle="' + action + '"][data-employee-id="' + CSS.escape(employeeId) + '"]');
