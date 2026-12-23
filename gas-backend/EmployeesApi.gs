@@ -8,10 +8,14 @@
 
 function handleEmployeeApiAction_(action, body) {
   const authenticatedUser = requireAuthenticatedUser_(body.sessionToken);
-  requireAdminOrDeveloper_(authenticatedUser);
+  const currentUser = requireAdminOrDeveloper_(authenticatedUser);
 
   if (action === "listEmployees") {
-    return { ok: true, employees: listEmployees_() };
+    return {
+      ok: true,
+      employees: listEmployees_(),
+      canEditEmployees: currentUser.role === APP_CONFIG.ROLES.DEVELOPER || currentUser.canEditEmployees === true
+    };
   }
 
   if (action === "getEmployeeFormOptions") {
