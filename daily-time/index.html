@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#10383d">
+  <meta name="description" content="STIKI Daily Time employee attendance">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="../assets/stiki-logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./styles.css?v=1">
+  <title>STIKI Daily Time</title>
+</head>
+<body>
+  <main class="app-frame">
+    <header class="brand-header">
+      <img src="../assets/stiki-logo.svg" alt="STIKI logo">
+      <div><strong>STIKI <span>Daily Time</span></strong><small>Employee attendance portal</small></div>
+      <span class="mode-pill">PERSONAL DEVICE</span>
+    </header>
+
+    <section id="login-view" class="login-card">
+      <p class="eyebrow">WELCOME BACK</p>
+      <h1>Sign in to clock in</h1>
+      <p class="intro">Use your own STIKI account to record attendance securely.</p>
+      <form id="login-form">
+        <label for="user-id">STIKI User ID</label>
+        <div class="user-id-entry"><span>STIKI-</span><input id="user-id" inputmode="numeric" autocomplete="username" maxlength="12" placeholder="0001" required></div>
+        <label for="password">Password</label>
+        <input id="password" type="password" minlength="6" maxlength="12" autocomplete="current-password" required>
+        <button id="sign-in-button" class="primary-button" type="submit">Sign in</button>
+      </form>
+      <p id="login-message" class="message" role="status" hidden></p>
+      <p class="security-copy">Your attendance timestamp is recorded by the STIKI server.</p>
+    </section>
+
+    <section id="attendance-view" hidden>
+      <div class="welcome-row">
+        <div><p class="eyebrow">YOUR WORKDAY</p><h1 id="employee-name">Hello</h1><p id="employee-meta" class="muted"></p></div>
+        <button id="sign-out-button" class="quiet-button" type="button">Sign out</button>
+      </div>
+      <article class="status-card">
+        <div class="status-top"><span>Attendance status</span><span id="connection-status" class="connection"><i></i> Connected</span></div>
+        <div id="status-label" class="status-label">Not started</div>
+        <p id="today-date" class="status-date"></p>
+        <div id="last-event" class="last-event">You have not recorded an attendance event today.</div>
+      </article>
+      <div class="clock-actions">
+        <button id="time-in" class="clock-button primary-clock" type="button"><span class="action-symbol">↗</span><strong>Time In</strong><small>Start your workday</small></button>
+        <button id="break-start" class="clock-button" type="button"><span class="action-symbol">Ⅱ</span><strong>Start Break</strong><small>Record break start</small></button>
+        <button id="break-end" class="clock-button" type="button"><span class="action-symbol">▶</span><strong>End Break</strong><small>Resume working</small></button>
+        <button id="time-out" class="clock-button end-clock" type="button"><span class="action-symbol">↙</span><strong>Time Out</strong><small>Finish your workday</small></button>
+      </div>
+      <article class="history-card">
+        <div class="section-title"><div><p class="eyebrow">RECENT ACTIVITY</p><h2>Today's attendance</h2></div><button id="refresh-button" class="quiet-button" type="button">Refresh</button></div>
+        <div id="events-list" class="events-list"><p class="muted">Loading attendance…</p></div>
+      </article>
+      <p id="action-message" class="message" role="status" hidden></p>
+      <p class="footer-note">If you need an attendance correction, contact your administrator. Recorded events cannot be edited from this screen.</p>
+    </section>
+  </main>
+  <script src="./app.js?v=1"></script>
+</body>
+</html>
