@@ -800,3 +800,193 @@ label,.content-card label,.account-create-form label{color:#555!important}
 .eyebrow,.nav-label{color:#777!important}
 .workspace-footer{color:#888!important;border-color:#e5e5e5!important}
 hr,.divider{border-color:#e5e5e5!important}
+
+
+/* =========================================================
+   STIKI MONOCHROME — REMAINING MODULES / LEGACY COMPONENTS
+   Covers login, accounts, shifts, scheduling, tables, alerts,
+   employee controls and all future module content surfaces.
+   ========================================================= */
+
+/* Global text, page and form defaults */
+html,body,#login-view,#dashboard-view,
+#login-view *:not(svg):not(path),
+#dashboard-view *:not(svg):not(path){
+ --module-ink:#171717;
+ --module-muted:#737373;
+ --module-line:#e5e5e5;
+}
+#login-view,#login-view .login-layout,#login-view .login-main,
+#login-view .login-card,#login-view .login-intro{
+ background:#f5f5f5!important;color:#171717!important;
+}
+#login-view .brand,#login-view .brand span,#login-view .brand b,
+#login-view .login-intro h1,#login-view .card-heading h2,
+#login-view .status-card strong{color:#111!important}
+#login-view .eyebrow,#login-view .environment{color:#737373!important}
+#login-view .intro,#login-view .security-note,
+#login-view .login-footer,#login-view .status-card small{color:#777!important}
+#login-view .status-dot{background:#777!important;box-shadow:0 0 0 4px #7772!important}
+#login-view .status-dot.online{background:#333!important;box-shadow:0 0 0 4px #3332!important}
+#login-view .status-dot.offline{background:#888!important;box-shadow:0 0 0 4px #8882!important}
+
+/* Remove leftover blue and green accent colors in account management */
+.account-row,.account-list,.account-create-form,.account-actions,
+.account-main,.account-main strong,.account-main span,.account-main small{
+ color:#222!important;
+}
+.account-row{background:#fff!important;border-color:#e5e5e5!important}
+.account-row:hover{border-color:#bbb!important;box-shadow:0 6px 18px rgba(0,0,0,.045)!important}
+.account-create-form label,.account-main span{color:#555!important}
+.account-main strong{color:#171717!important}
+.account-main small,.form-help,.muted-copy{color:#777!important}
+.role-pill,.account-role,.permission-pill,.permission-badge{
+ background:#eee!important;color:#333!important;border-color:#ddd!important;
+}
+.account-actions button,.account-actions .secondary-button{
+ background:#fff!important;color:#222!important;border-color:#ddd!important;
+}
+.account-actions button:hover{background:#eee!important;color:#111!important}
+
+/* Shift templates, weekly schedule and scheduling controls */
+.schedule-week-label,.schedule-employee,.schedule-employee strong,
+.shift-template-row strong,.schedule-list-row strong{
+ color:#222!important;
+}
+.schedule-employee small,.shift-template-row small{color:#777!important}
+.schedule-controls,.schedule-list,.schedule-list-row,.shift-template-list,
+.shift-template-row,.shift-template-form{
+ background:#fff!important;color:#222!important;border-color:#e5e5e5!important;
+}
+.schedule-list-row span{color:#555!important}
+.shift-template-form label{color:#555!important}
+.shift-template-form input,.shift-template-form select,
+.schedule-cell-select,.schedule-controls input,.schedule-controls select{
+ background:#fff!important;color:#222!important;border-color:#ddd!important;
+}
+.schedule-cell-select:focus,.shift-template-form input:focus,
+.schedule-controls input:focus,.schedule-controls select:focus{
+ border-color:#777!important;box-shadow:0 0 0 3px rgba(0,0,0,.07)!important;
+}
+.schedule-table,.schedule-table-scroll{background:#fff!important;color:#222!important}
+.schedule-table th,.schedule-table thead th{
+ background:#eee!important;color:#333!important;border-color:#ddd!important;
+}
+.schedule-table td,.schedule-table tbody td{
+ background:#fff!important;color:#444!important;border-color:#e8e8e8!important;
+}
+.schedule-table tbody tr:hover td{background:#f7f7f7!important}
+
+/* Employee filters and record counts */
+.employee-filter-bar{
+ background:#eee!important;border-color:#ddd!important;
+}
+.employee-filter-tab{
+ background:transparent!important;color:#555!important;border-color:transparent!important;
+}
+.employee-filter-tab:hover{background:#e3e3e3!important;color:#111!important}
+.employee-filter-tab.active{
+ background:#111!important;color:#fff!important;border-color:#111!important;
+}
+.employee-filter-count{
+ background:#ddd!important;color:#333!important;
+}
+.employee-filter-tab.active .employee-filter-count{
+ background:#444!important;color:#fff!important;
+}
+
+/* All data tables, including dynamically rendered module tables */
+table.data-table,table.schedule-table{
+ background:#fff!important;color:#222!important;border-color:#e5e5e5!important;
+}
+table.data-table thead th,table.schedule-table thead th{
+ background:#ededed!important;color:#333!important;border-color:#ddd!important;
+}
+table.data-table tbody td,table.schedule-table tbody td{
+ color:#444!important;border-color:#e8e8e8!important;
+}
+table.data-table tbody tr:hover td{background:#f7f7f7!important}
+
+/* All status, role and state chips: neutral monochrome */
+.status-chip,.status-chip i,.status-badge,.role-pill,
+.status-active,.status-inactive,.status-pending,.status-approved,
+.status-rejected,.status-warning,.status-success,.status-danger,
+.badge-success,.badge-warning,.badge-danger,.badge-info,
+[class*="status-"],[class*="badge-"]{
+ color:#333!important;border-color:#ddd!important;
+}
+.status-chip,.status-badge,.role-pill,
+.status-active,.status-inactive,.status-pending,.status-approved,
+.status-rejected,.status-warning,.status-success,.status-danger,
+.badge-success,.badge-warning,.badge-danger,.badge-info{
+ background:#eee!important;
+}
+.status-chip i{background:#777!important;box-shadow:none!important}
+
+/* Generic module cards, panels, headings and navigation */
+#page-content .content-card,#page-content .info-panel,
+#page-content .module-placeholder,#page-content .account-row,
+#page-content .schedule-list-row,#page-content .shift-template-row{
+ background:#fff!important;color:#222!important;border-color:#e5e5e5!important;
+}
+#page-content .section-heading h2,#page-content .card-heading h2,
+#page-content .module-placeholder h2,#page-content h2,
+#page-content h3{color:#171717!important}
+#page-content .section-heading p,#page-content .content-card p,
+#page-content .module-placeholder>p:not(.eyebrow),
+#page-content .detail-grid small{color:#777!important}
+#page-content .module-placeholder-icon,
+#page-content .quick-icon,#page-content .info-symbol{
+ background:#eee!important;color:#222!important;
+}
+#page-content .role-pill{background:#eee!important;color:#333!important}
+
+/* Inputs shared by all tabs */
+#dashboard-view input:not([type=checkbox]):not([type=radio]),
+#dashboard-view select,#dashboard-view textarea{
+ background:#fff!important;color:#171717!important;border-color:#ddd!important;
+}
+#dashboard-view input:focus,#dashboard-view select:focus,
+#dashboard-view textarea:focus{
+ border-color:#777!important;box-shadow:0 0 0 3px rgba(0,0,0,.07)!important;
+}
+#dashboard-view input::placeholder,#dashboard-view textarea::placeholder{color:#999!important}
+#dashboard-view label{color:#555!important}
+
+/* Feedback: neutral base with legible semantic wording */
+.auth-message,.notice,.alert,.form-message{
+ background:#eee!important;color:#333!important;border-color:#ddd!important;
+}
+.auth-message.error,.notice.error,.alert.error,
+.form-message.error,.error-message{
+ background:#f1f1f1!important;color:#222!important;border-color:#ccc!important;
+}
+.auth-message.success,.notice.success,.alert.success,
+.form-message.success,.success-message{
+ background:#e9e9e9!important;color:#222!important;border-color:#ccc!important;
+}
+
+/* Dialogs, popovers and confirmation surfaces across modules */
+.modal,.modal-content,.dialog,.dialog-content,
+.confirmation-dialog,.history-panel,.employee-modal{
+ background:#fff!important;color:#171717!important;border-color:#e5e5e5!important;
+ box-shadow:0 22px 70px rgba(0,0,0,.2)!important;
+}
+.modal-backdrop,.dialog-backdrop{
+ background:rgba(0,0,0,.58)!important;backdrop-filter:blur(7px)!important;
+}
+.modal h2,.modal h3,.dialog h2,.dialog h3{color:#171717!important}
+.modal p,.dialog p{color:#737373!important}
+
+/* Eliminate old blue focus rings and tinted hover states */
+#dashboard-view button:focus-visible,
+#dashboard-view a:focus-visible,
+#dashboard-view input:focus-visible,
+#dashboard-view select:focus-visible,
+#dashboard-view textarea:focus-visible{
+ outline:2px solid #555!important;outline-offset:2px!important;
+}
+#dashboard-view .secondary-button:hover,
+#dashboard-view .text-button:hover{
+ color:#111!important;background:#eee!important;border-color:#ccc!important;
+}
