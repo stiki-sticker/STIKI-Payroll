@@ -143,13 +143,28 @@ function createFirebaseLinkedUserAccount_(actor, data) {
     throw error;
   }
 
+  // The account is committed at this point. Send the branded invitation
+  // separately so a mail-delivery issue cannot roll back or hide the account.
+  let brandedInvitationEmailSent = false;
+  try {
+    sendBrandedEmployeeInvitation_(employeeId, newUserId);
+    brandedInvitationEmailSent = true;
+  } catch (invitationError) {
+    console.error("Branded employee invitation failed for " + employeeId + ": " + invitationError.message);
+  }
+
   writeAuditLog_(
     actor.userId,
     normalizeRole_(actor.role),
     "CREATE_FIREBASE_USER",
     "USER",
     newUserId,
-    { employeeId: employeeId, role: role, email: employee.email }
+    {
+      employeeId: employeeId,
+      role: role,
+      email: employee.email,
+      brandedInvitationEmailSent: brandedInvitationEmailSent
+    }
   );
 
   return {
@@ -160,7 +175,8 @@ function createFirebaseLinkedUserAccount_(actor, data) {
     email: employee.email,
     status: APP_CONFIG.ACCOUNT_STATUS.ACTIVE,
     emailVerificationSent: true,
-    passwordSetupEmailSent: true
+    passwordSetupEmailSent: true,
+    brandedInvitationEmailSent: brandedInvitationEmailSent
   };
 }
 
