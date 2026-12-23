@@ -261,6 +261,7 @@ async function renderEmployeesPage() {
   }
 
   let employeeFilter = "ALL";
+  let employeeSearch = "";
   async function loadEmployees() {
     list.textContent = "Loading employees…";
     directoryMessage.hidden = true;
@@ -268,18 +269,30 @@ async function renderEmployeesPage() {
       const result = await callPayrollApi({ action: "listEmployees", sessionToken: session.token });
       const employees = Array.isArray(result.employees) ? result.employees : [];
       const canManage = result.canEditEmployees === true;
-      const visible = employees.filter(employee => employeeFilter === "ALL" || employee.status === employeeFilter);
+      const query = employeeSearch.trim().toLocaleLowerCase();
+      const visible = employees.filter(employee => {
+        const matchesStatus = employeeFilter === "ALL" || String(employee.status || "").toUpperCase() === employeeFilter;
+        const searchable = [employee.employeeId, employee.fullName, employee.firstName, employee.middleName,
+          employee.lastName, employee.departmentName, employee.positionTitle, employee.employmentType]
+          .filter(Boolean).join(" ").toLocaleLowerCase();
+        return matchesStatus && (!query || searchable.includes(query));
+      });
       const counts = {ALL:employees.length,ACTIVE:0,INACTIVE:0,ARCHIVED:0};
       employees.forEach(employee => { if (Object.prototype.hasOwnProperty.call(counts,employee.status)) counts[employee.status]++; });
       const filterBar = '<div class="section-heading" style="gap:8px;flex-wrap:wrap;margin:12px 0">' +
         ['ALL','ACTIVE','INACTIVE','ARCHIVED'].map(status => '<button type="button" class="' +
           (employeeFilter===status?'primary-button':'secondary-button') + '" data-employee-filter="'+status+'">' +
           (status==='ALL'?'All records':status.charAt(0)+status.slice(1).toLowerCase())+' ('+counts[status]+')</button>').join('') + '</div>';
+      const searchBox = '<div style="margin:12px 0"><label for="employee-directory-search">Search employees</label>' +
+        '<input id="employee-directory-search" type="search" value="' + escapeHtml(employeeSearch) +
+        '" placeholder="Search ID, name, department or position" autocomplete="off" style="width:100%;max-width:520px"></div>';
       if (!visible.length) {
-        list.innerHTML = filterBar + '<p>No '+(employeeFilter==='ALL'?'':employeeFilter.toLowerCase()+' ')+'employee records found.</p>';
+        list.innerHTML = filterBar + searchBox + '<p>' +
+          (query ? 'No employees match your search.' : 'No '+(employeeFilter==='ALL'?'':employeeFilter.toLowerCase()+' ')+'employee records found.') +
+          '</p>';
         return;
       }
-      list.innerHTML = filterBar +
+      list.innerHTML = filterBar + searchBox +
         '<div style="overflow-x:auto"><table class="data-table" style="width:100%;border-collapse:collapse">' +
         '<thead><tr><th style="text-align:left;padding:12px">Employee</th><th style="text-align:left;padding:12px">Department</th>' +
         '<th style="text-align:left;padding:12px">Position</th><th style="text-align:left;padding:12px">Employment type</th>' +
@@ -309,6 +322,20 @@ async function renderEmployeesPage() {
       directoryMessage.hidden = false;
     }
   }
+
+  list.addEventListener("input", event => {
+    if (event.target && event.target.id === "employee-directory-search") {
+      const position = event.target.selectionStart;
+      employeeSearch = event.target.value;
+      loadEmployees().then(() => {
+        const input = $("employee-directory-search");
+        if (input) {
+          input.focus();
+          try { input.setSelectionRange(position, position); } catch (_) {}
+        }
+      });
+    }
+  });
 
   list.addEventListener("click", async event => {
     const filterButton = event.target.closest("[data-employee-filter]");
