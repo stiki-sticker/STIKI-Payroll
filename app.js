@@ -355,11 +355,11 @@ async function renderEmployeesPage() {
         visible.map(employee => {
           const id=escapeHtml(employee.employeeId||'');
           const status=String(employee.status||'').toUpperCase();
-          let actions='<button class="secondary-button" type="button" data-employee-view="'+id+'">View Profile</button>';
+          let actions='<button class="secondary-button" type="button" data-employee-view="'+id+'">View Profile</button>' +
+            '<span class="employee-hidden-actions" hidden><button type="button" data-employee-history="'+id+'">History</button></span>';
           if (canManage) {
             actions += '<span class="employee-hidden-actions" hidden>' +
               '<button type="button" data-employee-edit="'+id+'">Edit</button>' +
-              '<button type="button" data-employee-history="'+id+'">History</button>' +
               (status==='ACTIVE' ? '<button type="button" data-employee-lifecycle="DEACTIVATE" data-employee-id="'+id+'">Deactivate</button>' : '') +
               (status==='INACTIVE' ? '<button type="button" data-employee-lifecycle="REACTIVATE" data-employee-id="'+id+'">Reactivate</button><button type="button" data-employee-lifecycle="ARCHIVE" data-employee-id="'+id+'">Archive</button>' : '') +
               (status==='ARCHIVED' ? '<button type="button" data-employee-lifecycle="RESTORE" data-employee-id="'+id+'">Restore</button>' : '') +
@@ -572,6 +572,7 @@ async function renderEmployeesPage() {
             alert("This action is not available for the employee's current status.");
             return;
           }
+          closeModal();
           lifecycleTrigger.click();
         });
         document.addEventListener("keydown", handleModalKeydown);
