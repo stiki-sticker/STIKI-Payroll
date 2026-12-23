@@ -9,12 +9,6 @@ function setupDatabase() {
   // Use the exact database ID already checked by checkDatabaseSetup().
   const ss = getDatabase_();
 
-  if (!ss) {
-    throw new Error(
-      "Bind this Apps Script project to the STIKI Payroll spreadsheet first."
-    );
-  }
-
   const results = [];
 
   Object.entries(SHEET_HEADERS).forEach(([name, headers]) => {
@@ -88,9 +82,6 @@ function setupDatabase() {
 }
 
 
-/**
- * Returns the configured payroll spreadsheet.
- */
 function getDatabase_() {
   const id = PropertiesService.getScriptProperties()
     .getProperty("DATABASE_SPREADSHEET_ID");
@@ -135,10 +126,13 @@ function checkDatabaseSetup() {
       return;
     }
 
-    const existingHeaders = sheet
-      .getRange(1, 1, 1, sheet.getLastColumn())
-      .getDisplayValues()[0]
-      .map(header => String(header).trim());
+    const lastColumn = sheet.getLastColumn();
+
+    const existingHeaders = lastColumn > 0
+      ? sheet.getRange(1, 1, 1, lastColumn)
+          .getDisplayValues()[0]
+          .map(header => String(header).trim())
+      : [];
 
     const missingHeaders = headers.filter(
       header => !existingHeaders.includes(header)
