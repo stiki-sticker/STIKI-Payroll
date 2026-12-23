@@ -1391,3 +1391,81 @@ table.data-table tbody tr:hover td{background:#f7f7f7!important}
     padding:6px 8px!important;
   }
 }
+
+
+/* FINAL FIX — history opens beside profile, not over it */
+@media (min-width: 901px) {
+  body:has(#employee-history-modal) #employee-profile-modal {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 1000 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    padding: 20px 0 20px 20px !important;
+    background: rgba(15,20,32,.56) !important;
+    backdrop-filter: blur(6px) !important;
+    pointer-events: none !important;
+  }
+  body:has(#employee-history-modal) #employee-profile-modal .employee-profile-modal {
+    position: relative !important;
+    left: auto !important;
+    top: auto !important;
+    width: calc(50vw - 30px) !important;
+    max-width: 720px !important;
+    min-width: 0 !important;
+    height: min(88vh,900px) !important;
+    max-height: 88vh !important;
+    margin: 0 !important;
+    pointer-events: auto !important;
+  }
+  body #employee-history-modal.employee-history-backdrop {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 1001 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-end !important;
+    padding: 20px 20px 20px 0 !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    pointer-events: none !important;
+  }
+  body #employee-history-modal .employee-history-modal {
+    position: relative !important;
+    right: auto !important;
+    top: auto !important;
+    width: calc(50vw - 30px) !important;
+    max-width: 720px !important;
+    min-width: 0 !important;
+    height: min(88vh,900px) !important;
+    max-height: 88vh !important;
+    margin: 0 !important;
+    pointer-events: auto !important;
+  }
+}
+@media (max-width: 900px) {
+  body:has(#employee-history-modal) #employee-profile-modal {
+    display: none !important;
+  }
+  body #employee-history-modal.employee-history-backdrop {
+    position: fixed !important;
+    inset: 0 !important;
+    z-index: 1010 !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    padding: 12px !important;
+    background: rgba(15,20,32,.58) !important;
+    backdrop-filter: blur(6px) !important;
+    pointer-events: auto !important;
+  }
+  body #employee-history-modal .employee-history-modal {
+    width: min(94vw,680px) !important;
+    min-width: 0 !important;
+    height: 92vh !important;
+    max-height: 92vh !important;
+    pointer-events: auto !important;
+  }
+}
