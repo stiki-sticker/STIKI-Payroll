@@ -72,8 +72,14 @@ The new sheets are added through the existing setupDatabase() migration, which p
 ## Implementation sequence
 
 1. Add the event, device, adjustment and shift schemas. (Completed in Config.gs.)
-2. Implement authenticated event APIs, state-transition validation and employee/admin read access.
-3. Extend the Cloudflare gateway allowlist for the new API actions.
-4. Build the separate Daily Time PWA with personal and kiosk modes.
-5. Build the main Attendance dashboard and shift assignment UI.
-6. Test duplicate submissions, offline behavior, invalid transitions, disabled devices, inactive employees, session expiry and audit history before production use.
+2. Implement authenticated personal-device event APIs, state-transition validation and employee/admin read access. (Source added; not deployed.)
+3. Implement shift definitions and employee shift assignments. (Source added; not deployed.)
+4. Add verified archive service for attendance (15 days), closed leave (one calendar month) and audit logs (30 days). (Source added; archive database and triggers not configured.)
+5. Extend the version-controlled Cloudflare gateway allowlist for attendance, shift and archive actions. (Source updated; live Worker not deployed.)
+6. Build the separate Daily Time PWA with personal mode first, then authorized kiosk mode.
+7. Build the main Attendance dashboard, shift assignment UI and biometric import workflow after a sample Deli E3960 export is available.
+8. Test duplicate submissions, offline behavior, invalid transitions, disabled devices, inactive employees, session expiry, archive verification and audit history before production use.
+
+## Current implementation boundary
+
+The new backend and gateway source files are committed to GitHub only. They have not been copied into the live Apps Script project, deployed to Cloudflare, migrated into the production spreadsheet or scheduled. The first attendance API supports personal-account clocking; kiosk device authentication and Deli E3960 file parsing remain intentionally pending.
