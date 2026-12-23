@@ -1,11 +1,14 @@
 /**
  * STIKI Payroll - Archive Service
  *
- * Archived rows are copied to a separate restricted spreadsheet.
- * Source rows are removed only after key-by-key verification succeeds.
+ * Copies eligible historical rows to the restricted archive spreadsheet.
+ * Before source deletion, the service checks:
+ * 1. Eligible source rows have unique, non-empty record IDs.
+ * 2. Destination headers match the source headers.
+ * 3. Existing archive IDs have identical full-row contents.
+ * 4. Newly copied rows match the source across every column.
  *
- * This file does not install triggers or create the archive spreadsheet
- * automatically. Run createArchiveDatabase() manually after review.
+ * Trigger installation remains a separate manual action.
  */
 
 const ARCHIVE_CONFIG = Object.freeze({
@@ -40,7 +43,7 @@ function createArchiveDatabase() {
 
 function getArchiveDatabase_() {
   const id = PropertiesService.getScriptProperties().getProperty(ARCHIVE_CONFIG.PROPERTY_KEY);
-  if (!id) throw new Error("Archive database is not configured. Review and run createArchiveDatabase() first.");
+  if (!id) throw new Error("Archive database is not configured. Run createArchiveDatabase() first.");
   return SpreadsheetApp.openById(id);
 }
 
@@ -48,14 +51,13 @@ function handleArchiveApiAction_(action, body) {
   const user = requireAuthenticatedUser_(body.sessionToken);
   const actor = requireAdminOrDeveloper_(user);
 
-  if (action === "getArchiveStatus") {
-    return getArchiveStatus_();
-  }
+  if (action === "getArchiveStatus") return getArchiveStatus_();
 
   if (action === "runArchiveNow") {
     const category = String(body.category || "").trim().toUpperCase();
-    const allowed = ["ATTENDANCE", "LEAVE", "AUDIT_LOGS"];
-    if (!allowed.includes(category)) throw new Error("Invalid archive category.");
+    if (!["ATTENDANCE", "LEAVE", "AUDIT_LOGS"].includes(category)) {
+      throw new Error("Invalid archive category.");
+    }
     const result = runArchiveCategory_(category, actor.userId);
     writeAuditLog_(actor.userId, actor.role, "RUN_ARCHIVE", "ARCHIVE", result.archiveId || category, result);
     return result;
@@ -64,14 +66,12 @@ function handleArchiveApiAction_(action, body) {
   throw new Error("Archive action not available.");
 }
 
-/** Public manual diagnostic; safe to run from the Apps Script editor. */
 function checkArchiveStatus() {
   return getArchiveStatus_();
 }
 
 function getArchiveStatus_() {
-  const properties = PropertiesService.getScriptProperties();
-  const id = properties.getProperty(ARCHIVE_CONFIG.PROPERTY_KEY);
+  const id = PropertiesService.getScriptProperties().getProperty(ARCHIVE_CONFIG.PROPERTY_KEY);
   const result = {
     ok: true,
     configured: Boolean(id),
@@ -97,94 +97,158 @@ function runArchiveCategory_(category, actorUserId) {
 
   try {
     const sourceName = archiveSourceSheetName_(category);
+    if (!sourceName) throw new Error("Unsupported archive category: " + category);
+
     const source = getSheet_(sourceName);
     const sourceMap = getHeaderMap_(source);
     const keyColumn = archiveKeyColumn_(category);
-    if (sourceMap[keyColumn] === undefined) throw new Error("Missing archive key column: " + keyColumn);
+    if (sourceMap[keyColumn] === undefined) throw new Error("Missing source key column: " + keyColumn);
 
     const archive = getArchiveDatabase_();
     archiveId = archive.getId();
-    const now = new Date();
-    const cutoff = archiveCutoff_(category, now);
+
+    const cutoff = archiveCutoff_(category, new Date());
     const lastRow = source.getLastRow();
     const lastColumn = source.getLastColumn();
-    if (lastRow < 2) {
-      writeArchiveRunLog_(runId, category, startedAt, new Date(), "NO_DATA", 0, 0, archiveId, "No source rows.");
-      return { ok: true, category: category, copied: 0, removed: 0, message: "No eligible records." };
-    }
+    if (lastColumn < 1) throw new Error("Source sheet has no header columns.");
 
     const headers = source.getRange(1, 1, 1, lastColumn).getValues()[0];
-    const rows = source.getRange(2, 1, lastRow - 1, lastColumn).getValues();
+    const rows = lastRow > 1
+      ? source.getRange(2, 1, lastRow - 1, lastColumn).getValues()
+      : [];
     const eligible = [];
+    const sourceKeyRows = Object.create(null);
 
-    rows.forEach((row, index) => {
-      if (archiveRowEligible_(category, row, sourceMap, cutoff)) {
-        const key = String(row[sourceMap[keyColumn]] || "").trim();
-        if (!key) throw new Error("Cannot archive a row with an empty " + keyColumn + ".");
-        eligible.push({ rowNumber: index + 2, key: key, values: row });
+    rows.forEach(function (row, index) {
+      if (!archiveRowEligible_(category, row, sourceMap, cutoff)) return;
+
+      const key = String(row[sourceMap[keyColumn]] || "").trim();
+      if (!key) throw new Error("Cannot archive a row with an empty " + keyColumn + ".");
+      if (sourceKeyRows[key]) {
+        throw new Error("Duplicate eligible source key " + key + "; no source rows were removed.");
       }
+
+      sourceKeyRows[key] = true;
+      eligible.push({ rowNumber: index + 2, key: key, values: row });
     });
 
     if (!eligible.length) {
-      writeArchiveRunLog_(runId, category, startedAt, new Date(), "NO_DATA", 0, 0, archiveId, "No records met the retention rule.");
+      writeArchiveRunLog_(runId, category, startedAt, new Date(), "NO_DATA", 0, 0, archiveId,
+        "No records met the retention rule.");
       return { ok: true, category: category, copied: 0, removed: 0, message: "No eligible records." };
     }
 
     const period = Utilities.formatDate(cutoff, APP_CONFIG.TIME_ZONE, "yyyy_MM");
     const archiveSheetName = category + "_" + period;
     let destination = archive.getSheetByName(archiveSheetName);
+
     if (!destination) {
       destination = archive.insertSheet(archiveSheetName);
       destination.getRange(1, 1, 1, headers.length).setValues([headers]);
       destination.setFrozenRows(1);
     } else {
-      const existingHeaders = destination.getRange(1, 1, 1, destination.getLastColumn()).getDisplayValues()[0];
+      const destinationLastColumn = destination.getLastColumn();
+      if (destinationLastColumn !== lastColumn) {
+        throw new Error("Archive destination column count mismatch: " + archiveSheetName);
+      }
+      const existingHeaders = destination
+        .getRange(1, 1, 1, destinationLastColumn).getDisplayValues()[0];
       if (JSON.stringify(existingHeaders) !== JSON.stringify(headers.map(String))) {
         throw new Error("Archive destination header mismatch: " + archiveSheetName);
       }
     }
 
-    const destMap = getHeaderMap_(destination);
-    const destKeyIndex = destMap[keyColumn];
-    if (destKeyIndex === undefined) throw new Error("Archive destination is missing key column " + keyColumn + ".");
-    const existingKeys = {};
-    if (destination.getLastRow() > 1) {
-      destination.getRange(2, destKeyIndex + 1, destination.getLastRow() - 1, 1)
-        .getDisplayValues().forEach(row => { existingKeys[String(row[0] || "").trim()] = true; });
+    const destinationMap = getHeaderMap_(destination);
+    const destinationKeyIndex = destinationMap[keyColumn];
+    if (destinationKeyIndex === undefined) {
+      throw new Error("Archive destination is missing key column " + keyColumn + ".");
     }
 
-    const toCopy = eligible.filter(item => !existingKeys[item.key]);
+    const destinationLastRow = destination.getLastRow();
+    const destinationRows = destinationLastRow > 1
+      ? destination.getRange(2, 1, destinationLastRow - 1, lastColumn).getValues()
+      : [];
+    const destinationByKey = Object.create(null);
+
+    destinationRows.forEach(function (row) {
+      const key = String(row[destinationKeyIndex] || "").trim();
+      if (!key) return;
+      if (destinationByKey[key]) {
+        throw new Error("Duplicate key already exists in archive: " + key + ". No source rows were removed.");
+      }
+      destinationByKey[key] = row;
+    });
+
+    // Existing IDs are reusable only when every column matches the source row.
+    const toCopy = [];
+    eligible.forEach(function (item) {
+      const existing = destinationByKey[item.key];
+      if (existing) {
+        if (!archiveRowsEqual_(item.values, existing)) {
+          throw new Error(
+            "Archive record conflict for " + item.key +
+            ": the existing archived row differs from the source. No source rows were removed."
+          );
+        }
+      } else {
+        toCopy.push(item);
+      }
+    });
+
     if (toCopy.length) {
       const firstRow = destination.getLastRow() + 1;
       destination.getRange(firstRow, 1, toCopy.length, lastColumn)
-        .setValues(toCopy.map(item => item.values));
+        .setValues(toCopy.map(function (item) { return item.values; }));
       SpreadsheetApp.flush();
       copied = toCopy.length;
     }
 
-    // Verify every eligible source key exists in the archive before deleting anything.
-    const verifiedKeys = {};
-    if (destination.getLastRow() > 1) {
-      destination.getRange(2, destKeyIndex + 1, destination.getLastRow() - 1, 1)
-        .getDisplayValues().forEach(row => { verifiedKeys[String(row[0] || "").trim()] = true; });
-    }
-    const missing = eligible.filter(item => !verifiedKeys[item.key]);
-    if (missing.length) {
-      writeArchiveRunLog_(runId, category, startedAt, new Date(), "VERIFICATION_FAILED", copied, 0, archiveId,
-        "Missing archive keys: " + missing.slice(0, 20).map(item => item.key).join(", "));
-      throw new Error("Archive verification failed. Source records were not removed.");
+    // Read the destination again and verify the full contents of every eligible row.
+    const verifyLastRow = destination.getLastRow();
+    const verifyRows = verifyLastRow > 1
+      ? destination.getRange(2, 1, verifyLastRow - 1, lastColumn).getValues()
+      : [];
+    const verifiedByKey = Object.create(null);
+
+    verifyRows.forEach(function (row) {
+      const key = String(row[destinationKeyIndex] || "").trim();
+      if (!key) return;
+      if (verifiedByKey[key]) {
+        throw new Error("Duplicate key found during archive verification: " + key + ".");
+      }
+      verifiedByKey[key] = row;
+    });
+
+    const verificationFailures = [];
+    eligible.forEach(function (item) {
+      const archivedRow = verifiedByKey[item.key];
+      if (!archivedRow || !archiveRowsEqual_(item.values, archivedRow)) {
+        verificationFailures.push(item.key);
+      }
+    });
+
+    if (verificationFailures.length) {
+      writeArchiveRunLog_(runId, category, startedAt, new Date(), "VERIFICATION_FAILED",
+        copied, 0, archiveId, "Full-row verification failed for: " + verificationFailures.slice(0, 20).join(", "));
+      throw new Error("Full-row archive verification failed. Source records were not removed.");
     }
 
     const archiveRecordId = "ARC-" + runId;
-    appendArchiveIndex_(archiveRecordId, category, sourceName, archiveId, archiveSheetName, eligible, startedAt, actorUserId);
-    // Delete bottom-up only after the archive copy and key verification succeeded.
-    eligible.map(item => item.rowNumber).sort((a, b) => b - a).forEach(rowNumber => {
-      source.deleteRow(rowNumber);
-      removed++;
-    });
+    appendArchiveIndex_(archiveRecordId, category, sourceName, archiveId,
+      archiveSheetName, eligible, startedAt, actorUserId);
 
-    writeArchiveRunLog_(runId, category, startedAt, new Date(), "COMPLETED", copied, removed, archiveId,
-      "Verified " + eligible.length + " source keys in " + archiveSheetName + ".");
+    // Delete source rows bottom-up only after every eligible row is fully verified.
+    eligible.map(function (item) { return item.rowNumber; })
+      .sort(function (a, b) { return b - a; })
+      .forEach(function (rowNumber) {
+        source.deleteRow(rowNumber);
+        removed++;
+      });
+
+    writeArchiveRunLog_(runId, category, startedAt, new Date(), "COMPLETED",
+      copied, removed, archiveId,
+      "Full-row verification passed for " + eligible.length + " records in " + archiveSheetName + ".");
+
     return {
       ok: true,
       category: category,
@@ -194,11 +258,13 @@ function runArchiveCategory_(category, actorUserId) {
       copied: copied,
       removed: removed,
       alreadyPresent: eligible.length - copied,
-      message: "Archive copy verified; eligible source rows removed."
+      verification: "FULL_ROW_MATCH",
+      message: "Full-row archive verification passed; eligible source rows removed."
     };
   } catch (error) {
     try {
-      writeArchiveRunLog_(runId, category, startedAt, new Date(), "FAILED", copied, 0, archiveId, String(error.message || error));
+      writeArchiveRunLog_(runId, category, startedAt, new Date(), "FAILED",
+        copied, 0, archiveId, String(error.message || error));
     } catch (logError) {
       console.error("Could not write archive failure log: " + logError);
     }
@@ -206,6 +272,23 @@ function runArchiveCategory_(category, actorUserId) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/** Compare complete row values, normalizing Date objects and blank cells. */
+function archiveRowsEqual_(left, right) {
+  if (!left || !right || left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i++) {
+    if (archiveCellValue_(left[i]) !== archiveCellValue_(right[i])) return false;
+  }
+  return true;
+}
+
+function archiveCellValue_(value) {
+  if (value === null || value === undefined || value === "") return "";
+  if (value instanceof Date) return "DATE:" + value.getTime();
+  if (typeof value === "number") return "NUMBER:" + String(value);
+  if (typeof value === "boolean") return "BOOLEAN:" + String(value);
+  return "STRING:" + String(value);
 }
 
 function archiveSourceSheetName_(category) {
@@ -229,7 +312,6 @@ function archiveCutoff_(category, now) {
   if (category === "ATTENDANCE") {
     cutoff.setDate(cutoff.getDate() - ARCHIVE_CONFIG.ATTENDANCE_DAYS);
   } else if (category === "LEAVE") {
-    // Subtract one calendar month without overflowing short months.
     const day = cutoff.getDate();
     cutoff.setDate(1);
     cutoff.setMonth(cutoff.getMonth() - 1);
@@ -237,6 +319,8 @@ function archiveCutoff_(category, now) {
     cutoff.setDate(Math.min(day, lastDay));
   } else if (category === "AUDIT_LOGS") {
     cutoff.setDate(cutoff.getDate() - ARCHIVE_CONFIG.AUDIT_DAYS);
+  } else {
+    throw new Error("Unknown archive category: " + category);
   }
   return cutoff;
 }
@@ -258,7 +342,8 @@ function archiveRowEligible_(category, row, map, cutoff) {
   return !isNaN(date.getTime()) && date.getTime() < cutoff.getTime();
 }
 
-function appendArchiveIndex_(archiveRecordId, category, sourceName, archiveId, archiveSheetName, eligible, archivedAt, actorUserId) {
+function appendArchiveIndex_(archiveRecordId, category, sourceName, archiveId,
+  archiveSheetName, eligible, archivedAt, actorUserId) {
   const sheet = getSheet_(APP_CONFIG.SHEETS.ARCHIVE_INDEX);
   const map = getHeaderMap_(sheet);
   requireColumns_(map, [
@@ -266,6 +351,7 @@ function appendArchiveIndex_(archiveRecordId, category, sourceName, archiveId, a
     "Archive_Sheet_Name", "Period_Start", "Period_End", "Record_Count",
     "Archived_At", "Archived_By", "Verification_Status", "Notes"
   ]);
+
   const existing = sheet.getLastRow() > 1
     ? sheet.getRange(2, map.Archive_ID + 1, sheet.getLastRow() - 1, 1).getDisplayValues().flat()
     : [];
@@ -273,10 +359,14 @@ function appendArchiveIndex_(archiveRecordId, category, sourceName, archiveId, a
 
   const sourceMap = getHeaderMap_(getSheet_(sourceName));
   const dateIndex = sourceMap[mapForSourceDate_(category)];
-  const validDates = eligible.map(item => {
+  const validDates = eligible.map(function (item) {
     const value = item.values[dateIndex];
     return value instanceof Date ? value : new Date(value);
-  }).filter(date => !isNaN(date.getTime())).sort((a, b) => a - b);
+  }).filter(function (date) {
+    return !isNaN(date.getTime());
+  }).sort(function (a, b) {
+    return a - b;
+  });
 
   const row = new Array(sheet.getLastColumn()).fill("");
   row[map.Archive_ID] = archiveRecordId;
@@ -290,7 +380,7 @@ function appendArchiveIndex_(archiveRecordId, category, sourceName, archiveId, a
   row[map.Archived_At] = archivedAt;
   row[map.Archived_By] = actorUserId || "SYSTEM";
   row[map.Verification_Status] = "VERIFIED";
-  row[map.Notes] = "Copy verified by stable record IDs before source deletion.";
+  row[map.Notes] = "Full-row contents verified before source deletion.";
   sheet.appendRow(row);
 }
 
@@ -298,13 +388,15 @@ function mapForSourceDate_(category) {
   return ({ ATTENDANCE: "Event_At", LEAVE: "End_Date", AUDIT_LOGS: "Timestamp" })[category];
 }
 
-function writeArchiveRunLog_(runId, jobName, startedAt, completedAt, status, copied, removed, archiveId, details) {
+function writeArchiveRunLog_(runId, jobName, startedAt, completedAt, status,
+  copied, removed, archiveId, details) {
   const sheet = getSheet_(APP_CONFIG.SHEETS.ARCHIVE_RUN_LOG);
   const map = getHeaderMap_(sheet);
   requireColumns_(map, [
     "Run_ID", "Job_Name", "Started_At", "Completed_At", "Status",
     "Records_Copied", "Records_Removed", "Archive_Spreadsheet_ID", "Details"
   ]);
+
   const row = new Array(sheet.getLastColumn()).fill("");
   row[map.Run_ID] = runId;
   row[map.Job_Name] = jobName;
@@ -318,13 +410,10 @@ function writeArchiveRunLog_(runId, jobName, startedAt, completedAt, status, cop
   sheet.appendRow(row);
 }
 
-/**
- * Scheduled daily runner. It archives only rows that have passed each policy.
- * Trigger installation is intentionally a separate manual action.
- */
+/** Scheduled daily runner. Trigger installation is a separate manual action. */
 function runScheduledArchives() {
   const results = [];
-  ["ATTENDANCE", "LEAVE", "AUDIT_LOGS"].forEach(category => {
+  ["ATTENDANCE", "LEAVE", "AUDIT_LOGS"].forEach(function (category) {
     try {
       results.push(runArchiveCategory_(category, "SYSTEM"));
     } catch (error) {
@@ -336,9 +425,13 @@ function runScheduledArchives() {
 
 function installArchiveTriggers() {
   const handler = "runScheduledArchives";
-  ScriptApp.getProjectTriggers().forEach(trigger => {
+  ScriptApp.getProjectTriggers().forEach(function (trigger) {
     if (trigger.getHandlerFunction() === handler) ScriptApp.deleteTrigger(trigger);
   });
   ScriptApp.newTrigger(handler).timeBased().everyDays(1).atHour(2).create();
-  return { ok: true, handler: handler, schedule: "Daily around 2:00 AM, Asia/Manila project timezone recommended." };
+  return {
+    ok: true,
+    handler: handler,
+    schedule: "Daily around 2:00 AM; set the Apps Script project timezone to Asia/Manila."
+  };
 }
