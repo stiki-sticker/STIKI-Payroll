@@ -652,3 +652,151 @@ body::-webkit-scrollbar,
 #dashboard-view .sidebar .user-copy small,
 #dashboard-view .sidebar .sign-out-button{color:#bdbdbd!important}
 #dashboard-view .sidebar .sign-out-button:hover{background:#202020!important;color:#fff!important}
+
+
+/* =========================================================
+   STIKI GLOBAL MONOCHROME DESIGN SYSTEM
+   Black, charcoal, white and neutral grey across all modules
+   ========================================================= */
+:root{
+ --stiki-ink:#171717!important;
+ --stiki-muted:#737373!important;
+ --stiki-line:#e5e5e5!important;
+ --stiki-surface:#ffffff!important;
+ --stiki-canvas:#f5f5f5!important;
+ --stiki-teal:#111111!important;
+ --stiki-teal-deep:#050505!important;
+ --stiki-teal-soft:#eeeeee!important;
+ --stiki-mint:#e8e8e8!important;
+ --stiki-lime:#e5e5e5!important;
+ --stiki-peach:#ededed!important;
+ --stiki-lilac:#e9e9e9!important;
+ --stiki-shadow:0 8px 28px rgba(0,0,0,.055)!important;
+ color-scheme:light;
+}
+body,#dashboard-view,.app-shell,.main-area,.page-wrap,#page-content{
+ background:#f5f5f5!important;
+ color:#171717!important;
+}
+a{color:#222}
+button,input,select,textarea{accent-color:#111}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{
+ outline:2px solid #333!important;outline-offset:2px!important;
+}
+.topbar,.workspace-topbar{
+ background:#fff!important;
+ color:#171717!important;
+ border-color:#e5e5e5!important;
+}
+.topbar .brand,.topbar .brand span,.topbar .brand b,
+.workspace-topbar strong,.topbar-user-copy strong{color:#111!important}
+.topbar .environment,.topbar-user-copy small{color:#777!important}
+
+/* Primary and secondary actions */
+.primary-button,.content-card .primary-button,.account-create-form .primary-button,
+button.primary-button,.employee-edit-save{
+ background:#080808!important;
+ color:#fff!important;
+ border:1px solid #080808!important;
+ box-shadow:0 5px 14px rgba(0,0,0,.12)!important;
+}
+.primary-button:hover,.content-card .primary-button:hover,
+.account-create-form .primary-button:hover,button.primary-button:hover{
+ background:#303030!important;border-color:#303030!important;transform:translateY(-1px);
+}
+.secondary-button,.account-actions button,.text-button{
+ background:#fff!important;color:#222!important;border:1px solid #dedede!important;
+}
+.secondary-button:hover,.account-actions button:hover{
+ background:#f1f1f1!important;border-color:#bdbdbd!important;
+}
+button:disabled,.primary-button:disabled,.secondary-button:disabled{opacity:.55}
+
+/* Welcome hero, quick links and content cards */
+.welcome-panel{
+ background:linear-gradient(115deg,#080808 0%,#292929 100%)!important;
+ color:#fff!important;border:1px solid #222!important;
+ box-shadow:0 12px 30px rgba(0,0,0,.12)!important;
+}
+.welcome-panel .eyebrow,.welcome-panel h2,
+.welcome-panel p:not(.eyebrow){color:#fff!important}
+.quick-card,.content-card,.module-placeholder,.info-panel,
+.profile-card,.status-card,.login-card{
+ background:#fff!important;color:#222!important;border-color:#e5e5e5!important;
+ box-shadow:0 6px 22px rgba(0,0,0,.035)!important;
+}
+.quick-card:hover{border-color:#bdbdbd!important;box-shadow:0 10px 25px rgba(0,0,0,.075)!important}
+.quick-icon,.quick-card .quick-icon,
+.quick-card:nth-child(3n+2) .quick-icon,
+.quick-card:nth-child(3n) .quick-icon{
+ background:#ededed!important;color:#171717!important;
+}
+.content-card h2,.content-card h3,.quick-card strong,.info-panel strong,
+.profile-card h2,.card-heading h2{color:#171717!important}
+.content-card p,.quick-card small,.info-panel p,.profile-card p{color:#737373!important}
+
+/* Forms and editable controls */
+form input,.user-id-entry,.account-create-form input,.account-create-form select,
+.content-card input:not([type=checkbox]),.content-card select,.content-card textarea,
+.employee-edit-grid input,.employee-edit-grid select{
+ background:#fff!important;color:#171717!important;border-color:#dedede!important;
+}
+form input:focus,.user-id-entry:focus-within,.account-create-form input:focus,
+.account-create-form select:focus,.content-card input:focus,.content-card select:focus,
+.content-card textarea:focus,.employee-edit-grid input:focus,.employee-edit-grid select:focus{
+ border-color:#777!important;box-shadow:0 0 0 3px rgba(0,0,0,.07)!important;
+}
+form input::placeholder,.content-card input::placeholder{color:#999!important}
+label,.content-card label,.account-create-form label{color:#555!important}
+
+/* Directory, payroll and account tables */
+.data-table{background:#fff!important;color:#222!important}
+.data-table th{
+ background:#ededed!important;color:#333!important;border-color:#e2e2e2!important;
+}
+.data-table td{color:#444!important;border-color:#ededed!important}
+.data-table tbody tr:hover{background:#f7f7f7!important}
+.data-table tbody tr{background:#fff!important}
+
+/* Segmented tabs, filter controls and status chips */
+.status-chip,.status-chip i,.status-badge,.filter-tab,.tab-button,
+.employee-filter button,.employee-tabs button{
+ background:#ededed!important;color:#333!important;border-color:#dedede!important;
+}
+.status-chip.active,.filter-tab.active,.tab-button.active,
+.employee-filter button.active,.employee-tabs button.active{
+ background:#111!important;color:#fff!important;border-color:#111!important;
+}
+.status-chip i{background:#777!important}
+.badge,.pill{border-color:#ddd!important}
+
+/* Profile and edit hero modals */
+.employee-modal-backdrop,.employee-profile-backdrop{
+ background:rgba(0,0,0,.58)!important;
+ backdrop-filter:blur(8px)!important;-webkit-backdrop-filter:blur(8px)!important;
+}
+.employee-modal,.employee-profile-modal,.employee-edit-modal{
+ background:#fff!important;color:#171717!important;border-color:#e5e5e5!important;
+ box-shadow:0 24px 80px rgba(0,0,0,.22)!important;
+}
+.employee-modal-header,.employee-modal-footer,.employee-edit-footer{
+ background:#fff!important;border-color:#ededed!important;
+}
+.employee-modal-header h2,.employee-modal-header h3{color:#111!important}
+.employee-modal-header p,.employee-modal-body label{color:#777!important}
+.employee-modal-close{background:#f1f1f1!important;color:#111!important;border-color:#e5e5e5!important}
+.employee-modal-close:hover{background:#e4e4e4!important}
+
+/* Login progress and all branded feedback surfaces */
+.login-progress-overlay{background:rgba(0,0,0,.62)!important}
+.login-progress-card{background:#fff!important;color:#171717!important;border-color:#e5e5e5!important}
+.login-progress-mark{background:#eee!important}
+.login-progress-card h2{color:#111!important}
+.login-progress-spinner{border-color:#ddd!important;border-top-color:#111!important;border-right-color:#111!important}
+.status-dot.online{background:#555!important;box-shadow:0 0 0 4px #eee!important}
+
+/* Mobile navigation and remaining module headings */
+.mobile-menu-button{background:#111!important;color:#fff!important;border-color:#111!important}
+.eyebrow,.nav-label{color:#777!important}
+.workspace-footer{color:#888!important;border-color:#e5e5e5!important}
+hr,.divider{border-color:#e5e5e5!important}
