@@ -260,38 +260,49 @@ async function renderEmployeesPage() {
     }
   }
 
+  let employeeFilter = "ALL";
   async function loadEmployees() {
     list.textContent = "Loading employees…";
     directoryMessage.hidden = true;
     try {
-      const result = await callPayrollApi({
-        action: "listEmployees",
-        sessionToken: session.token
-      });
+      const result = await callPayrollApi({ action: "listEmployees", sessionToken: session.token });
       const employees = Array.isArray(result.employees) ? result.employees : [];
-      if (!employees.length) {
-        list.innerHTML = "<p>No employee records were found.</p>";
+      const canManage = result.canEditEmployees === true;
+      const visible = employees.filter(employee => employeeFilter === "ALL" || employee.status === employeeFilter);
+      const counts = {ALL:employees.length,ACTIVE:0,INACTIVE:0,ARCHIVED:0};
+      employees.forEach(employee => { if (Object.prototype.hasOwnProperty.call(counts,employee.status)) counts[employee.status]++; });
+      const filterBar = '<div class="section-heading" style="gap:8px;flex-wrap:wrap;margin:12px 0">' +
+        ['ALL','ACTIVE','INACTIVE','ARCHIVED'].map(status => '<button type="button" class="' +
+          (employeeFilter===status?'primary-button':'secondary-button') + '" data-employee-filter="'+status+'">' +
+          (status==='ALL'?'All records':status.charAt(0)+status.slice(1).toLowerCase())+' ('+counts[status]+')</button>').join('') + '</div>';
+      if (!visible.length) {
+        list.innerHTML = filterBar + '<p>No '+(employeeFilter==='ALL'?'':employeeFilter.toLowerCase()+' ')+'employee records found.</p>';
         return;
       }
-      list.innerHTML =
+      list.innerHTML = filterBar +
         '<div style="overflow-x:auto"><table class="data-table" style="width:100%;border-collapse:collapse">' +
-        '<thead><tr><th style="text-align:left;padding:12px">Employee</th>' +
-        '<th style="text-align:left;padding:12px">Department</th><th style="text-align:left;padding:12px">Position</th>' +
-        '<th style="text-align:left;padding:12px">Employment type</th><th style="text-align:left;padding:12px">Hire date</th>' +
-        '<th style="text-align:left;padding:12px">Status</th><th style="text-align:left;padding:12px">Actions</th></tr></thead><tbody>' +
-        employees.map(employee => '<tr><td style="padding:12px"><strong>' +
-          escapeHtml(employee.fullName || "Unnamed employee") + '</strong><br><small>' +
-          escapeHtml(employee.employeeId || "") + '</small></td><td style="padding:12px">' +
-          escapeHtml(employee.departmentName || "—") + '</td><td style="padding:12px">' +
-          escapeHtml(employee.positionTitle || "—") + '</td><td style="padding:12px">' +
-          escapeHtml(employee.employmentType || "—") + '</td><td style="padding:12px">' +
-          escapeHtml(employee.hireDate || "—") + '</td><td style="padding:12px">' +
-          escapeHtml(employee.status || "—") + '</td><td style="padding:12px">' +
-          (result.canEditEmployees ? '<button class="secondary-button" type="button" data-employee-edit="' + escapeHtml(employee.employeeId) + '">Edit</button>' : '—') +
-          '</td></tr>').join("") +
-        '</tbody></table></div>';
+        '<thead><tr><th style="text-align:left;padding:12px">Employee</th><th style="text-align:left;padding:12px">Department</th>' +
+        '<th style="text-align:left;padding:12px">Position</th><th style="text-align:left;padding:12px">Employment type</th>' +
+        '<th style="text-align:left;padding:12px">Hire date</th><th style="text-align:left;padding:12px">Status</th>' +
+        '<th style="text-align:left;padding:12px">Actions</th></tr></thead><tbody>' +
+        visible.map(employee => {
+          const id=escapeHtml(employee.employeeId||'');
+          const status=String(employee.status||'').toUpperCase();
+          let actions='';
+          if (canManage) {
+            actions += '<button class="secondary-button" type="button" data-employee-edit="'+id+'">Edit</button> ';
+            if(status==='ACTIVE') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="DEACTIVATE" data-employee-id="'+id+'">Deactivate</button>';
+            if(status==='INACTIVE') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="REACTIVATE" data-employee-id="'+id+'">Reactivate</button> '+
+              '<button class="secondary-button" type="button" data-employee-lifecycle="ARCHIVE" data-employee-id="'+id+'">Archive</button>';
+            if(status==='ARCHIVED') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="RESTORE" data-employee-id="'+id+'">Restore</button>';
+          } else actions='—';
+          return '<tr><td style="padding:12px"><strong>'+escapeHtml(employee.fullName||'Unnamed employee')+'</strong><br><small>'+id+'</small></td>' +
+            '<td style="padding:12px">'+escapeHtml(employee.departmentName||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.positionTitle||'—')+'</td>' +
+            '<td style="padding:12px">'+escapeHtml(employee.employmentType||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.hireDate||'—')+'</td>' +
+            '<td style="padding:12px">'+escapeHtml(status||'—')+'</td><td style="padding:12px;white-space:nowrap">'+actions+'</td></tr>';
+        }).join('')+'</tbody></table></div>';
     } catch (error) {
-      list.innerHTML = "";
+      list.innerHTML = '';
       directoryMessage.textContent = error.message || "Could not load employees.";
       directoryMessage.className = "auth-message error";
       directoryMessage.hidden = false;
@@ -299,6 +310,31 @@ async function renderEmployeesPage() {
   }
 
   list.addEventListener("click", async event => {
+    const filterButton = event.target.closest("[data-employee-filter]");
+    if (filterButton) { employeeFilter = filterButton.dataset.employeeFilter; await loadEmployees(); return; }
+
+    const lifecycleButton = event.target.closest("[data-employee-lifecycle]");
+    if (lifecycleButton) {
+      const action = lifecycleButton.dataset.employeeLifecycle;
+      const employeeId = lifecycleButton.dataset.employeeId;
+      const prompts = {
+        DEACTIVATE:"Deactivate this employee? Their employee record and payroll history will be retained.",
+        REACTIVATE:"Reactivate this employee?",
+        ARCHIVE:"Archive this inactive employee? The record and payroll history will be retained.",
+        RESTORE:"Restore this archived employee to the inactive directory?"
+      };
+      if (!confirm(prompts[action] || "Continue with this employee status change?")) return;
+      lifecycleButton.disabled = true;
+      try {
+        await callPayrollApi({action:"updateEmployee",sessionToken:session.token,employeeId:employeeId,employee:{lifecycleAction:action}});
+        await loadEmployees();
+      } catch(error) {
+        alert(error.message || "Employee status could not be changed.");
+        lifecycleButton.disabled = false;
+      }
+      return;
+    }
+
     const editButton = event.target.closest("[data-employee-edit]");
     if (!editButton) return;
     const employeeId = editButton.dataset.employeeEdit;
@@ -332,16 +368,15 @@ async function renderEmployeesPage() {
       const editForm = $("employee-edit-form");
       const set = (name,value) => { editForm.elements[name].value = value || ""; };
       set("firstName",employee.firstName); set("middleName",employee.middleName); set("lastName",employee.lastName);
-      set("email",employee.email || ""); set("mobile",employee.mobile || ""); set("hireDate",employee.hireDate);
+      set("email",employee.email||""); set("mobile",employee.mobile||""); set("hireDate",employee.hireDate);
       set("basicSalary",employee.basicSalary); set("status",employee.status);
-      editForm.elements.departmentId.innerHTML = departmentsForEdit();
-      function departmentsForEdit(){return '<option value="">Select department</option>'+ (window.__stikiEmployeeDepartments || []).map(x=>'<option value="'+escapeHtml(x.departmentId)+'">'+escapeHtml(x.departmentName)+'</option>').join("");}
-      editForm.elements.departmentId.value = employee.departmentId;
-      editForm.elements.positionId.innerHTML = positions.filter(x=>x.departmentId===employee.departmentId).map(x=>'<option value="'+escapeHtml(x.positionId)+'">'+escapeHtml(x.positionTitle)+'</option>').join("");
-      editForm.elements.positionId.value = employee.positionId;
-      editForm.elements.employmentType.innerHTML = ["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].map(x=>'<option value="'+x+'">'+x.replace(/_/g," ")+'</option>').join("");
-      editForm.elements.employmentType.value = employee.employmentType;
-      editForm.elements.departmentId.addEventListener("change",()=> {
+      editForm.elements.departmentId.innerHTML = '<option value="">Select department</option>' + (window.__stikiEmployeeDepartments||[]).map(x=>'<option value="'+escapeHtml(x.departmentId)+'">'+escapeHtml(x.departmentName)+'</option>').join("");
+      editForm.elements.departmentId.value=employee.departmentId;
+      editForm.elements.positionId.innerHTML=positions.filter(x=>x.departmentId===employee.departmentId).map(x=>'<option value="'+escapeHtml(x.positionId)+'">'+escapeHtml(x.positionTitle)+'</option>').join("");
+      editForm.elements.positionId.value=employee.positionId;
+      editForm.elements.employmentType.innerHTML=["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].map(x=>'<option value="'+x+'">'+x.replace(/_/g," ")+'</option>').join("");
+      editForm.elements.employmentType.value=employee.employmentType;
+      editForm.elements.departmentId.addEventListener("change",()=>{
         const dept=editForm.elements.departmentId.value;
         editForm.elements.positionId.innerHTML=positions.filter(x=>x.departmentId===dept).map(x=>'<option value="'+escapeHtml(x.positionId)+'">'+escapeHtml(x.positionTitle)+'</option>').join("");
       });
