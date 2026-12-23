@@ -35,7 +35,12 @@ const API_ACTIONS = [
   "getEmployeeFormOptions",
   "createEmployee",
   "getEmployeeForEdit",
-  "updateEmployee"
+  "updateEmployee",
+  "recordAttendanceEvent",
+  "getAttendanceStatus",
+  "listAttendanceEvents",
+  "getArchiveStatus",
+  "runArchiveNow"
 ];
 
 export default {
