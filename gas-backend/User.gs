@@ -494,7 +494,12 @@ function setEmployeeEditPermission_(actor, targetUserId, enabled) {
     if (!target) throw new Error("Target account not found.");
     if (target.role !== APP_CONFIG.ROLES.ADMIN) throw new Error("Employee edit permission can only be assigned to Admin accounts.");
     const sheet = getUsersSheet_();
-    const map = getHeaderMap_(sheet);
+    let map = getHeaderMap_(sheet);
+    if (map.Can_Edit_Employees === undefined) {
+      const newColumn = sheet.getLastColumn() + 1;
+      sheet.getRange(1, newColumn).setValue("Can_Edit_Employees");
+      map = getHeaderMap_(sheet);
+    }
     requireColumns_(map, ["Can_Edit_Employees", "Updated_At"]);
     const value = enabled === true || String(enabled).toUpperCase() === "TRUE";
     sheet.getRange(target.rowNumber, map.Can_Edit_Employees + 1).setValue(value);
