@@ -890,17 +890,20 @@ if (form) {
       return showMessage("Enter the numbers after STIKI-. For example, 0001.", "error");
     }
 
-    if (password.length < 6 || password.length > 12) {
-      return showMessage("Your password must be 6 to 12 characters.", "error");
+    if (password.length < 1 || password.length > 128) {
+      return showMessage("Enter a valid password (maximum 128 characters).", "error");
     }
 
     signInButton.disabled = true;
     signInButton.textContent = "Signing in…";
     form.setAttribute("aria-busy", "true");
     message.hidden = true;
-    setLoginProgress("Verifying your STIKI credentials…");
+    setLoginProgress("Connecting securely to STIKI Payroll…");
 
     try {
+      // Allow the overlay to paint before the network request begins.
+      await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      setLoginProgress("Verifying your STIKI credentials…");
       const payrollSession = await callPayrollApi({
         action: "userIdLogin",
         userId: userId,
