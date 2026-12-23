@@ -282,3 +282,16 @@ form input:focus,.user-id-entry:focus-within{border-color:#6e9c8d;box-shadow:0 0
 .brand-mark{display:block;object-fit:contain;width:42px;height:42px;flex:0 0 42px;background:transparent!important;border:0!important;border-radius:50%!important;box-shadow:none!important;color:transparent!important}
 .sidebar-brand .brand-mark{width:46px;height:46px;flex-basis:46px}
 .topbar .brand-mark{width:42px;height:42px;flex-basis:42px}
+
+/* Explicit logo rendering in all brand locations */
+img.brand-mark,img.workspace-logo{
+ display:block!important;
+ object-fit:contain!important;
+ opacity:1!important;
+ visibility:visible!important;
+ background:transparent!important;
+ border:0!important;
+}
+img.brand-mark{width:46px!important;height:46px!important;min-width:46px!important;flex:0 0 46px!important}
+img.sidebar-brand-logo{width:46px;height:46px;object-fit:contain}
+img.workspace-logo{width:38px!important;height:38px!important;min-width:38px!important;flex:0 0 38px!important;border-radius:50%!important}
