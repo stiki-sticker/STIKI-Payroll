@@ -277,3 +277,8 @@ form input:focus,.user-id-entry:focus-within{border-color:#6e9c8d;box-shadow:0 0
  .quick-card{padding:12px}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+/* STIKI official brand mark */
+.brand-mark{display:block;object-fit:contain;width:42px;height:42px;flex:0 0 42px;background:transparent!important;border:0!important;border-radius:50%!important;box-shadow:none!important;color:transparent!important}
+.sidebar-brand .brand-mark{width:46px;height:46px;flex-basis:46px}
+.topbar .brand-mark{width:42px;height:42px;flex-basis:42px}
