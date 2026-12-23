@@ -1336,3 +1336,58 @@ table.data-table tbody tr:hover td{background:#f7f7f7!important}
     width:min(94vw,680px) !important; min-width:0 !important; height:92vh !important; max-height:92vh !important;
   }
 }
+
+
+/* Employee profile actions — compact layout */
+.employee-profile-action-section{
+  padding-top:14px!important;
+  margin-top:4px!important;
+}
+.employee-profile-section-heading{
+  margin-bottom:8px!important;
+}
+.employee-profile-section-heading h3{
+  font-size:12px!important;
+}
+.employee-profile-section-heading p{
+  font-size:9px!important;
+}
+.employee-profile-actions{
+  grid-template-columns:repeat(2,minmax(0,1fr))!important;
+  gap:7px!important;
+  margin-top:9px!important;
+}
+.employee-profile-actions .employee-action-card{
+  min-height:48px!important;
+  height:48px!important;
+  gap:9px!important;
+  padding:7px 10px!important;
+  border-radius:9px!important;
+}
+.employee-profile-actions .employee-action-icon{
+  width:28px!important;
+  height:28px!important;
+  flex-basis:28px!important;
+  border-radius:7px!important;
+  font-size:14px!important;
+}
+.employee-profile-actions .employee-action-card strong{
+  font-size:10px!important;
+  line-height:1.2!important;
+}
+.employee-profile-actions .employee-action-card small{
+  margin-top:2px!important;
+  font-size:8px!important;
+  line-height:1.2!important;
+}
+@media(max-width:520px){
+  .employee-profile-actions{
+    grid-template-columns:repeat(2,minmax(0,1fr))!important;
+    gap:6px!important;
+  }
+  .employee-profile-actions .employee-action-card{
+    min-height:46px!important;
+    height:46px!important;
+    padding:6px 8px!important;
+  }
+}
