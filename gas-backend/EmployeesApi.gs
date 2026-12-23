@@ -523,6 +523,21 @@ function updateEmployee_(actor, employeeId, data) {
   if (employee.basicSalary !== "" && (!Number.isFinite(employee.basicSalary) || employee.basicSalary < 0)) throw new Error("Basic salary must be a valid non-negative amount.");
   if (![ "ACTIVE", "INACTIVE" ].includes(employee.status)) throw new Error("Select a valid employee status.");
 
+  // The Edit Profile status field must use the same lifecycle path as the
+  // directory actions so linked account access cannot become out of sync.
+  const existingEmployee = getEmployeeForEdit_(id);
+  if (existingEmployee.status !== employee.status) {
+    let lifecycleAction = "";
+    if (existingEmployee.status === "ACTIVE" && employee.status === "INACTIVE") {
+      lifecycleAction = "DEACTIVATE";
+    } else if (existingEmployee.status === "INACTIVE" && employee.status === "ACTIVE") {
+      lifecycleAction = "REACTIVATE";
+    } else {
+      throw new Error("Archived employees must be restored before changing their status.");
+    }
+    updateEmployeeLifecycle_(actor, id, lifecycleAction);
+  }
+
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const map = getHeaderMap_(sheet);
   requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Updated_At"]);
