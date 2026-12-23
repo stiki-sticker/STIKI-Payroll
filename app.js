@@ -1106,33 +1106,24 @@ async function checkBackend() {
 }
 
 async function restorePayrollSession() {
+  // Require a fresh, explicit sign-in on every full page load.
+  // Browser tab restoration can preserve sessionStorage; never silently
+  // reopen a dashboard from a token restored by the browser.
   const session = readSession();
+  clearSession();
+  showLogin();
 
-  if (!session.token) {
-    showLogin();
-    return;
-  }
-
-  try {
-    const result = await validatePayrollSession(session.token);
-    const verifiedUser = result.user;
-
-    if (!verifiedUser || !verifiedUser.userId || !verifiedUser.role) {
-      throw new Error("Backend returned an incomplete session identity.");
+  if (session.token) {
+    try {
+      await callPayrollApi({
+        action: "logout",
+        sessionToken: session.token
+      });
+    } catch (error) {
+      // The local token is already cleared. Backend expiry/revocation remains
+      // authoritative if the browser is offline.
+      console.warn("STIKI previous-session cleanup:", error.message);
     }
-
-    saveSession({
-      token: session.token,
-      expiresAt: session.expiresAt,
-      user: verifiedUser
-    });
-
-    showDashboard(verifiedUser);
-  } catch (error) {
-    console.warn("STIKI session validation failed:", error.message);
-    clearSession();
-    showLogin();
-    showMessage("Your STIKI session is no longer valid. Please sign in again.", "error");
   }
 }
 
