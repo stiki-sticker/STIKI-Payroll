@@ -525,3 +525,41 @@ html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{
 .login-progress-overlay.is-visible{opacity:1!important;visibility:visible!important;pointer-events:auto!important}
 .login-progress-card{position:relative;z-index:1}
 .login-progress-overlay .login-progress-spinner{display:block!important;visibility:visible!important}
+
+
+/* FINAL scrollbar suppression: keep all scrolling, hide every visual rail */
+:root,html,body,
+.employee-modal-backdrop,.employee-modal,.employee-modal-body,
+.sidebar,.sidebar nav,.main-area,.page-wrap,#page-content,
+*{
+ scrollbar-width:none!important;
+ -ms-overflow-style:none!important;
+}
+:root::-webkit-scrollbar,
+html::-webkit-scrollbar,
+body::-webkit-scrollbar,
+.employee-modal-backdrop::-webkit-scrollbar,
+.employee-modal::-webkit-scrollbar,
+.employee-modal-body::-webkit-scrollbar,
+.sidebar::-webkit-scrollbar,
+.sidebar nav::-webkit-scrollbar,
+.main-area::-webkit-scrollbar,
+.page-wrap::-webkit-scrollbar,
+#page-content::-webkit-scrollbar,
+*::-webkit-scrollbar{
+ display:none!important;
+ width:0!important;
+ height:0!important;
+ min-width:0!important;
+ min-height:0!important;
+ background:transparent!important;
+}
+*::-webkit-scrollbar-track,
+*::-webkit-scrollbar-thumb,
+*::-webkit-scrollbar-corner{
+ display:none!important;
+ width:0!important;
+ height:0!important;
+ background:transparent!important;
+ border:0!important;
+}
