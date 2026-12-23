@@ -153,19 +153,23 @@ function createFirebaseLinkedUserAccount_(actor, data) {
     console.error("Branded employee invitation failed for " + employeeId + ": " + invitationError.message);
   }
 
-  writeAuditLog_(
-    actor.userId,
-    normalizeRole_(actor.role),
-    "CREATE_FIREBASE_USER",
-    "USER",
-    newUserId,
-    {
-      employeeId: employeeId,
-      role: role,
-      email: employee.email,
-      brandedInvitationEmailSent: brandedInvitationEmailSent
-    }
-  );
+  try {
+    writeAuditLog_(
+      actor.userId,
+      normalizeRole_(actor.role),
+      "CREATE_FIREBASE_USER",
+      "USER",
+      newUserId,
+      {
+        employeeId: employeeId,
+        role: role,
+        email: employee.email,
+        brandedInvitationEmailSent: brandedInvitationEmailSent
+      }
+    );
+  } catch (auditError) {
+    console.error("Firebase account audit log failed: " + auditError.message);
+  }
 
   return {
     ok: true,
