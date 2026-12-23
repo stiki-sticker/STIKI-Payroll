@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#10383d">
+  <title>STIKI Daily Time · Connection Check</title>
+  <style>
+    :root{color-scheme:light;--ink:#173b3e;--muted:#647779;--line:#dce7e5;--paper:#f4f8f7;--white:#fff;--good:#16794b;--bad:#b42318}
+    *{box-sizing:border-box}body{margin:0;min-height:100vh;padding:28px 16px;background:var(--paper);font:16px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--ink);display:grid;place-items:center}
+    main{width:min(100%,520px);background:var(--white);border:1px solid var(--line);border-radius:20px;padding:28px;box-shadow:0 12px 36px #173b3e12}
+    .brand{font-weight:800;letter-spacing:.04em}.brand span{font-weight:500;color:var(--muted)}
+    h1{font-size:1.65rem;line-height:1.2;margin:28px 0 8px}p{color:var(--muted);margin:8px 0 18px}
+    button{width:100%;border:0;border-radius:12px;padding:14px 18px;background:var(--ink);color:white;font:inherit;font-weight:700;cursor:pointer}
+    button:disabled{opacity:.6;cursor:wait}.result{margin-top:18px;border:1px solid var(--line);border-radius:12px;padding:16px;min-height:64px}
+    .status{font-weight:750}.ok{color:var(--good)}.error{color:var(--bad)}dl{display:grid;grid-template-columns:1fr auto;gap:8px;margin:12px 0 0}dt{color:var(--muted)}dd{margin:0;font-weight:650}
+    .note{font-size:.88rem;margin:18px 0 0}
+  </style>
+</head>
+<body>
+  <main>
+    <div class="brand">STIKI <span>Daily Time</span></div>
+    <h1>System connection check</h1>
+    <p>This test checks the connection to the STIKI API and whether its database is configured. It does not sign in, create attendance events, or change records.</p>
+    <button id="check" type="button">Run read-only connection check</button>
+    <section id="result" class="result" aria-live="polite">
+      <span class="status">Not checked yet</span>
+    </section>
+    <p class="note">Run this after the GitHub Pages update is published. If the check fails, share the exact message shown here. Do not share passwords or API secrets.</p>
+  </main>
+  <script>
+    const API_URL = "https://stiki-payroll-random.stiki-admin.workers.dev/";
+    const button = document.getElementById("check");
+    const panel = document.getElementById("result");
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      button.textContent = "Checking…";
+      panel.textContent = "Contacting STIKI service…";
+      try {
+        const response = await fetch(API_URL, {
+          method: "POST",
+          redirect: "follow",
+          headers: {"Content-Type": "text/plain;charset=utf-8"},
+          body: JSON.stringify({action: "health"}),
+          cache: "no-store"
+        });
+        const result = await response.json();
+        if (!response.ok || !result || result.ok !== true) {
+          throw new Error(result && (result.error || result.message) ? (result.error || result.message) : "HTTP " + response.status);
+        }
+        const dbReady = result.databaseConfigured === true;
+        panel.innerHTML = "";
+        const heading = document.createElement("div");
+        heading.className = "status " + (dbReady ? "ok" : "error");
+        heading.textContent = dbReady ? "API online · Database configured" : "API online · Database not configured";
+        panel.appendChild(heading);
+        const details = document.createElement("dl");
+        const rows = [
+          ["API status", result.status || "online"],
+          ["Application", result.application || "STIKI"],
+          ["Database", dbReady ? "Configured" : "Not configured"],
+          ["Server timestamp", result.timestamp || "Not supplied"]
+        ];
+        rows.forEach(([label, value]) => {
+          const dt = document.createElement("dt");
+          const dd = document.createElement("dd");
+          dt.textContent = label;
+          dd.textContent = String(value);
+          details.append(dt, dd);
+        });
+        panel.appendChild(details);
+      } catch (error) {
+        panel.innerHTML = "";
+        const heading = document.createElement("div");
+        heading.className = "status error";
+        heading.textContent = "Connection check failed";
+        const message = document.createElement("p");
+        message.textContent = error && error.message ? error.message : "Unable to contact the STIKI service.";
+        message.style.marginBottom = "0";
+        panel.append(heading, message);
+      } finally {
+        button.disabled = false;
+        button.textContent = "Run read-only connection check";
+      }
+    });
+  </script>
+</body>
+</html>
