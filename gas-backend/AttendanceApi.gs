@@ -13,9 +13,7 @@ function handleAttendanceApiAction_(action, body) {
   const role = String(user.role || "").trim().toUpperCase();
 
   if (action === "recordAttendanceEvent") {
-    if (role !== APP_CONFIG.ROLES.EMPLOYEE) {
-      throw new Error("Clock events must be submitted through the employee account.");
-    }
+    // Every role may clock only against the employee linked to its own account.
     return recordAttendanceEvent_(user, body);
   }
 
@@ -24,8 +22,8 @@ function handleAttendanceApiAction_(action, body) {
       return getAttendanceStatus_(user.employeeId);
     }
     requireAdminOrDeveloper_(user);
-    const employeeId = normalizeEmployeeId_(body.employeeId);
-    if (!employeeId) throw new Error("Employee ID is required for an administrator lookup.");
+    const employeeId = normalizeEmployeeId_(body.employeeId || user.employeeId);
+    if (!employeeId) throw new Error("Employee ID is required.");
     return getAttendanceStatus_(employeeId);
   }
 
