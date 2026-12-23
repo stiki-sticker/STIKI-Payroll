@@ -1276,3 +1276,63 @@ table.data-table tbody tr:hover td{background:#f7f7f7!important}
     max-height:94vh!important;
   }
 }
+
+
+/* Employee profile interaction correction: paired panels on desktop, inline edit in profile */
+@media (min-width: 901px) {
+  .employee-profile-backdrop {
+    justify-content: flex-start !important;
+    align-items: center !important;
+    padding: 20px 0 20px 20px !important;
+  }
+  .employee-profile-backdrop .employee-profile-modal {
+    width: calc(50vw - 30px) !important;
+    min-width: 0 !important;
+    max-width: 720px !important;
+    height: min(88vh, 900px) !important;
+    max-height: 88vh !important;
+  }
+  .employee-history-backdrop {
+    z-index: 1001 !important;
+    display: flex !important;
+    justify-content: flex-end !important;
+    align-items: center !important;
+    padding: 20px 20px 20px 0 !important;
+    background: transparent !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    pointer-events: none !important;
+  }
+  .employee-history-backdrop .employee-history-modal {
+    width: calc(50vw - 30px) !important;
+    min-width: 0 !important;
+    max-width: 720px !important;
+    height: min(88vh, 900px) !important;
+    max-height: 88vh !important;
+    pointer-events: auto !important;
+  }
+}
+.employee-inline-edit-form { display:block; }
+.employee-inline-edit-form .employee-profile-section-heading { margin-bottom:18px; }
+.employee-inline-edit-field { display:flex; flex-direction:column; gap:7px; min-width:0; }
+.employee-inline-edit-field label { color:#5e766b; font-size:11px; font-weight:700; }
+.employee-inline-edit-field input,.employee-inline-edit-field select {
+  width:100%; min-height:44px; padding:10px 12px; border:1px solid #dfe9e3;
+  border-radius:10px; background:#fbfdfb; color:#29483f; font:inherit; font-size:13px;
+}
+.employee-inline-edit-field input:focus,.employee-inline-edit-field select:focus {
+  border-color:#17484b; background:#fff; box-shadow:0 0 0 3px rgba(24,79,78,.10); outline:none;
+}
+.employee-profile-action-section[hidden] { display:none !important; }
+@media (max-width:900px) {
+  .employee-profile-backdrop,.employee-history-backdrop {
+    justify-content:center !important; align-items:center !important; padding:12px !important;
+  }
+  .employee-history-backdrop {
+    background:rgba(0,0,0,.48) !important; backdrop-filter:blur(5px) !important;
+    -webkit-backdrop-filter:blur(5px) !important; pointer-events:auto !important;
+  }
+  .employee-profile-backdrop .employee-profile-modal,.employee-history-backdrop .employee-history-modal {
+    width:min(94vw,680px) !important; min-width:0 !important; height:92vh !important; max-height:92vh !important;
+  }
+}
