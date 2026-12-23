@@ -39,6 +39,10 @@ const API_ACTIONS = [
   "recordAttendanceEvent",
   "getAttendanceStatus",
   "listAttendanceEvents",
+  "listShifts",
+  "saveShift",
+  "assignShift",
+  "listShiftAssignments",
   "getArchiveStatus",
   "runArchiveNow"
 ];
