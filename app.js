@@ -188,63 +188,157 @@ async function renderEmployeesPage() {
   const session = readSession();
   const container = $("page-content");
   container.innerHTML =
+    '<section class="content-card"><div class="section-heading"><div><h2>Add employee</h2><p>Create an employee record and linked STIKI sign-in account.</p></div></div>' +
+    '<form id="employee-create-form" class="account-create-form">' +
+    '<div class="detail-grid"><div><label for="employee-first-name">First name *</label><input id="employee-first-name" name="firstName" maxlength="100" required></div>' +
+    '<div><label for="employee-middle-name">Middle name</label><input id="employee-middle-name" name="middleName" maxlength="100"></div>' +
+    '<div><label for="employee-last-name">Last name *</label><input id="employee-last-name" name="lastName" maxlength="100" required></div>' +
+    '<div><label for="employee-email">Email address *</label><input id="employee-email" name="email" type="email" maxlength="254" autocomplete="email" required></div>' +
+    '<div><label for="employee-mobile">Mobile number</label><input id="employee-mobile" name="mobile" type="tel" maxlength="40"></div>' +
+    '<div><label for="employee-department">Department *</label><select id="employee-department" name="departmentId" required><option value="">Loading departments…</option></select></div>' +
+    '<div><label for="employee-position">Position *</label><select id="employee-position" name="positionId" required disabled><option value="">Select a department first</option></select></div>' +
+    '<div><label for="employee-employment-type">Employment type *</label><select id="employee-employment-type" name="employmentType" required><option value="">Loading options…</option></select></div>' +
+    '<div><label for="employee-hire-date">Hire date *</label><input id="employee-hire-date" name="hireDate" type="date" required></div>' +
+    '<div><label for="employee-basic-salary">Basic salary (optional)</label><input id="employee-basic-salary" name="basicSalary" type="number" min="0" step="0.01" inputmode="decimal"></div></div>' +
+    '<p class="form-help">Employee ID and STIKI User ID are generated automatically. The employee receives email verification and password-setup instructions. Their password is never stored in the payroll database.</p>' +
+    '<button class="primary-button" id="create-employee-button" type="submit">Create employee and account</button></form>' +
+    '<p id="employee-create-message" class="auth-message" role="status" hidden></p></section>' +
     '<section class="content-card"><div class="section-heading"><div><h2>Employee directory</h2><p>Employee information from the STIKI database.</p></div>' +
     '<button class="secondary-button" id="refresh-employees" type="button">Refresh</button></div>' +
-    '<p id="employees-message" class="auth-message" role="status" hidden></p>' +
-    '<div id="employees-list">Loading employees…</div></section>';
+    '<p id="employees-message" class="auth-message" role="status" hidden></p><div id="employees-list">Loading employees…</div></section>';
 
+  const form = $("employee-create-form");
+  const departmentSelect = $("employee-department");
+  const positionSelect = $("employee-position");
+  const typeSelect = $("employee-employment-type");
+  const createMessage = $("employee-create-message");
   const list = $("employees-list");
-  const message = $("employees-message");
+  const directoryMessage = $("employees-message");
+  let positions = [];
+
+  function updatePositions() {
+    const departmentId = departmentSelect.value;
+    const available = positions.filter(item => item.departmentId === departmentId);
+    positionSelect.innerHTML = '<option value="">Select a position</option>' +
+      available.map(item => '<option value="' + escapeHtml(item.positionId) + '">' +
+        escapeHtml(item.positionTitle) + '</option>').join("");
+    positionSelect.disabled = available.length === 0;
+    if (!available.length && departmentId) {
+      positionSelect.innerHTML = '<option value="">No active positions for this department</option>';
+    }
+  }
+
+  async function loadFormOptions() {
+    try {
+      const result = await callPayrollApi({
+        action: "getEmployeeFormOptions",
+        sessionToken: session.token
+      });
+      const departments = Array.isArray(result.departments) ? result.departments : [];
+      positions = Array.isArray(result.positions) ? result.positions : [];
+      const employmentTypes = Array.isArray(result.employmentTypes) ? result.employmentTypes : [];
+      departmentSelect.innerHTML = '<option value="">Select a department</option>' +
+        departments.map(item => '<option value="' + escapeHtml(item.departmentId) + '">' +
+          escapeHtml(item.departmentName) + '</option>').join("");
+      typeSelect.innerHTML = '<option value="">Select employment type</option>' +
+        employmentTypes.map(value => '<option value="' + escapeHtml(value) + '">' +
+          escapeHtml(value.replace(/_/g, " ")) + '</option>').join("");
+      if (!departments.length) {
+        departmentSelect.innerHTML = '<option value="">No active departments available</option>';
+      }
+      updatePositions();
+    } catch (error) {
+      departmentSelect.innerHTML = '<option value="">Could not load departments</option>';
+      typeSelect.innerHTML = '<option value="">Could not load options</option>';
+      createMessage.textContent = error.message || "Could not load employee form options.";
+      createMessage.className = "auth-message error";
+      createMessage.hidden = false;
+    }
+  }
 
   async function loadEmployees() {
     list.textContent = "Loading employees…";
-    message.hidden = true;
-
+    directoryMessage.hidden = true;
     try {
       const result = await callPayrollApi({
         action: "listEmployees",
         sessionToken: session.token
       });
-
-      const employees = Array.isArray(result.employees)
-        ? result.employees
-        : [];
-
+      const employees = Array.isArray(result.employees) ? result.employees : [];
       if (!employees.length) {
-        list.innerHTML = '<p>No employee records were found.</p>';
+        list.innerHTML = "<p>No employee records were found.</p>";
         return;
       }
-
       list.innerHTML =
         '<div style="overflow-x:auto"><table class="data-table" style="width:100%;border-collapse:collapse">' +
         '<thead><tr><th style="text-align:left;padding:12px">Employee</th>' +
-        '<th style="text-align:left;padding:12px">Department</th>' +
-        '<th style="text-align:left;padding:12px">Position</th>' +
-        '<th style="text-align:left;padding:12px">Employment type</th>' +
-        '<th style="text-align:left;padding:12px">Hire date</th>' +
+        '<th style="text-align:left;padding:12px">Department</th><th style="text-align:left;padding:12px">Position</th>' +
+        '<th style="text-align:left;padding:12px">Employment type</th><th style="text-align:left;padding:12px">Hire date</th>' +
         '<th style="text-align:left;padding:12px">Status</th></tr></thead><tbody>' +
-        employees.map(employee =>
-          '<tr>' +
-          '<td style="padding:12px"><strong>' + escapeHtml(employee.fullName || "Unnamed employee") +
-          '</strong><br><small>' + escapeHtml(employee.employeeId || "") + '</small></td>' +
-          '<td style="padding:12px">' + escapeHtml(employee.departmentName || "—") + '</td>' +
-          '<td style="padding:12px">' + escapeHtml(employee.positionTitle || "—") + '</td>' +
-          '<td style="padding:12px">' + escapeHtml(employee.employmentType || "—") + '</td>' +
-          '<td style="padding:12px">' + escapeHtml(employee.hireDate || "—") + '</td>' +
-          '<td style="padding:12px">' + escapeHtml(employee.status || "—") + '</td>' +
-          '</tr>'
-        ).join("") +
+        employees.map(employee => '<tr><td style="padding:12px"><strong>' +
+          escapeHtml(employee.fullName || "Unnamed employee") + '</strong><br><small>' +
+          escapeHtml(employee.employeeId || "") + '</small></td><td style="padding:12px">' +
+          escapeHtml(employee.departmentName || "—") + '</td><td style="padding:12px">' +
+          escapeHtml(employee.positionTitle || "—") + '</td><td style="padding:12px">' +
+          escapeHtml(employee.employmentType || "—") + '</td><td style="padding:12px">' +
+          escapeHtml(employee.hireDate || "—") + '</td><td style="padding:12px">' +
+          escapeHtml(employee.status || "—") + '</td></tr>').join("") +
         '</tbody></table></div>';
     } catch (error) {
       list.innerHTML = "";
-      message.textContent = error.message || "Could not load employees.";
-      message.className = "auth-message error";
-      message.hidden = false;
+      directoryMessage.textContent = error.message || "Could not load employees.";
+      directoryMessage.className = "auth-message error";
+      directoryMessage.hidden = false;
     }
   }
 
+  departmentSelect.addEventListener("change", updatePositions);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = $("create-employee-button");
+    button.disabled = true;
+    button.textContent = "Creating employee and account…";
+    createMessage.hidden = true;
+
+    const payload = {
+      firstName: $("employee-first-name").value.trim(),
+      middleName: $("employee-middle-name").value.trim(),
+      lastName: $("employee-last-name").value.trim(),
+      email: $("employee-email").value.trim(),
+      mobile: $("employee-mobile").value.trim(),
+      departmentId: departmentSelect.value,
+      positionId: positionSelect.value,
+      employmentType: typeSelect.value,
+      hireDate: $("employee-hire-date").value,
+      basicSalary: $("employee-basic-salary").value
+    };
+
+    try {
+      const result = await callPayrollApi({
+        action: "createEmployee",
+        sessionToken: session.token,
+        employee: payload
+      });
+      createMessage.textContent = "Employee created successfully. Employee ID: " +
+        result.employeeId + " · STIKI User ID: " + result.userId +
+        ". Verification and password-setup emails were sent to " + result.email + ".";
+      createMessage.className = "auth-message success";
+      createMessage.hidden = false;
+      form.reset();
+      updatePositions();
+      await loadEmployees();
+    } catch (error) {
+      createMessage.textContent = error.message || "Employee onboarding could not be completed.";
+      createMessage.className = "auth-message error";
+      createMessage.hidden = false;
+    } finally {
+      button.disabled = false;
+      button.textContent = "Create employee and account";
+    }
+  });
+
   $("refresh-employees").addEventListener("click", loadEmployees);
-  await loadEmployees();
+  await Promise.all([loadFormOptions(), loadEmployees()]);
 }
 
 function renderPage(page) {
