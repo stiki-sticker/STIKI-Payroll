@@ -224,7 +224,12 @@ function archiveCutoff_(category, now) {
   if (category === "ATTENDANCE") {
     cutoff.setDate(cutoff.getDate() - ARCHIVE_CONFIG.ATTENDANCE_DAYS);
   } else if (category === "LEAVE") {
+    // Subtract one calendar month without overflowing short months.
+    const day = cutoff.getDate();
+    cutoff.setDate(1);
     cutoff.setMonth(cutoff.getMonth() - 1);
+    const lastDay = new Date(cutoff.getFullYear(), cutoff.getMonth() + 1, 0).getDate();
+    cutoff.setDate(Math.min(day, lastDay));
   } else if (category === "AUDIT_LOGS") {
     cutoff.setDate(cutoff.getDate() - ARCHIVE_CONFIG.AUDIT_DAYS);
   }
