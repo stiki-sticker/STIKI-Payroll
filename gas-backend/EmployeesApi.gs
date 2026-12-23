@@ -476,13 +476,13 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
     try {
       if (linkedAccount && previousAccountStatus !== desiredAccountStatus) {
         userSheet.getRange(accountRowNumber, userMap.Status + 1).setValue(desiredAccountStatus);
-        userSheet.getRange(accountRowNumber, userMap.Updated_At + 1).setValue(new Date());
         accountWritten = true;
+        userSheet.getRange(accountRowNumber, userMap.Updated_At + 1).setValue(new Date());
       }
 
       employeeSheet.getRange(employeeRowNumber, employeeMap.Status + 1).setValue(transition.to);
-      employeeSheet.getRange(employeeRowNumber, employeeMap.Updated_At + 1).setValue(new Date());
       employeeWritten = true;
+      employeeSheet.getRange(employeeRowNumber, employeeMap.Updated_At + 1).setValue(new Date());
 
       // Revoke active sessions whenever the linked account is not ACTIVE.
       if (linkedAccount && desiredAccountStatus !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
