@@ -303,9 +303,9 @@ async function renderEmployeesPage() {
     if (!editButton) return;
     const employeeId = editButton.dataset.employeeEdit;
     try {
-      const result = await callPayrollApi({action:"listEmployees",sessionToken:session.token});
-      const employee = (result.employees || []).find(item => item.employeeId === employeeId);
-      if (!employee || !result.canEditEmployees) throw new Error("Employee editing is not authorized.");
+      const result = await callPayrollApi({action:"getEmployeeForEdit",sessionToken:session.token,employeeId:employeeId});
+      const employee = result.employee;
+      if (!employee) throw new Error("Employee editing is not authorized.");
       const editorId = "employee-edit-panel";
       let panel = $(editorId);
       if (!panel) {
