@@ -511,3 +511,17 @@ html,body,*{
 html::-webkit-scrollbar,body::-webkit-scrollbar,*::-webkit-scrollbar{
  width:0!important;height:0!important;display:none!important;background:transparent!important;
 }
+
+
+/* Guaranteed visible sign-in progress layer */
+.login-progress-overlay{
+ position:fixed!important;inset:0!important;z-index:2147483000!important;
+ display:grid!important;place-items:center!important;padding:24px!important;
+ background:rgba(9,35,34,.62)!important;
+ backdrop-filter:blur(8px)!important;-webkit-backdrop-filter:blur(8px)!important;
+ opacity:0;visibility:hidden;pointer-events:none;
+ transition:opacity .2s ease,visibility .2s ease;
+}
+.login-progress-overlay.is-visible{opacity:1!important;visibility:visible!important;pointer-events:auto!important}
+.login-progress-card{position:relative;z-index:1}
+.login-progress-overlay .login-progress-spinner{display:block!important;visibility:visible!important}
