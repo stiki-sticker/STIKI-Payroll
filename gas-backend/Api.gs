@@ -139,6 +139,17 @@ function dispatchApiAction_(action, body) {
     return handleShiftApiAction_(action, body);
   }
 
+  // Dated employee schedules and weekly planner data.
+  const workScheduleActions = [
+    "listWorkSchedules",
+    "saveWorkSchedule",
+    "bulkSaveWorkSchedule"
+  ];
+
+  if (workScheduleActions.includes(action)) {
+    return handleWorkScheduleApiAction_(action, body);
+  }
+
   // Archive administration and history.
   const archiveActions = [
     "getArchiveStatus",
