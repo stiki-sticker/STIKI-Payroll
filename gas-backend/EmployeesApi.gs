@@ -401,9 +401,6 @@ function employeeDirectoryDate_(value) {
  * ACTIVE -> INACTIVE -> ARCHIVED; restore returns ARCHIVED to INACTIVE.
  */
 function updateEmployeeLifecycle_(actor, employeeId, action) {
-  const authorizedActor = requireEmployeeEditPermission_(actor);
-  actor = { userId: authorizedActor.userId, role: authorizedActor.role };
-
   const id = normalizeEmployeeId_(employeeId);
   const command = employeeDirectoryText_(action).toUpperCase();
   if (!id) throw new Error("Employee ID is required.");
@@ -419,67 +416,99 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
   };
   const transition = transitions[command];
 
-  // Resolve the linked account before changing either record. New employees
-  // always have one; legacy records without accounts remain manageable.
-  const linkedAccount = getUserByEmployeeId_(id);
-  const desiredAccountStatus = transition.to === "ACTIVE"
+  const employeeSheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const employeeMap = getHeaderMap_(employeeSheet);
+  requireColumns_(employeeMap, ["Employee_ID", "Status", "Updated_At"]);
+
+  const userSheet = getUsersSheet_();
+  const userMap = getHeaderMap_(userSheet);
+  requireColumns_(userMap, ["User_ID", "Employee_ID", "Role", "Status", "Updated_At"]);
+
+  const lock = LockService.getScriptLock();
+  let linkedAccount = null;
+  let previousEmployeeStatus = "";
+  let previousAccountStatus = "";
+  let employeeRowNumber = 0;
+  let accountRowNumber = 0;
+  let employeeWritten = false;
+  let accountWritten = false;
+  let desiredAccountStatus = transition.to === "ACTIVE"
     ? APP_CONFIG.ACCOUNT_STATUS.ACTIVE
     : APP_CONFIG.ACCOUNT_STATUS.INACTIVE;
-  const previousAccountStatus = linkedAccount ? linkedAccount.status : null;
-  let accountStatusChanged = false;
 
-  // Deactivate/reactivate the account first. setUserStatus_ also revokes all
-  // existing sessions whenever an account becomes non-active.
-  if (linkedAccount) {
-    const shouldChange = desiredAccountStatus === APP_CONFIG.ACCOUNT_STATUS.ACTIVE
-      ? linkedAccount.status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE
-      : linkedAccount.status === APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
-    if (shouldChange) {
-      setUserStatus_(actor, linkedAccount.userId, desiredAccountStatus);
-      accountStatusChanged = true;
-    }
-  }
-
-  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
-  const map = getHeaderMap_(sheet);
-  requireColumns_(map, ["Employee_ID", "Status", "Updated_At"]);
-  const lock = LockService.getScriptLock();
-
+  lock.waitLock(10000);
   try {
-    lock.waitLock(10000);
+    // Validate permissions and read both records under the same lock. This
+    // prevents User Management and Employee Management from racing each other.
+    const authorizedActor = requireEmployeeEditPermission_(actor);
+    actor = { userId: authorizedActor.userId, role: authorizedActor.role };
+
+    const employeeValues = employeeSheet.getDataRange().getValues();
+    for (let i = 1; i < employeeValues.length; i++) {
+      if (normalizeEmployeeId_(employeeValues[i][employeeMap.Employee_ID]) !== id) continue;
+      if (employeeRowNumber) throw new Error("Duplicate Employee_ID detected.");
+      employeeRowNumber = i + 1;
+      previousEmployeeStatus = normalizeStatus_(employeeValues[i][employeeMap.Status]);
+    }
+    if (!employeeRowNumber) throw new Error("Employee record not found.");
+
+    if (previousEmployeeStatus !== transition.from) {
+      if (command === "ARCHIVE" && previousEmployeeStatus === "ACTIVE") {
+        throw new Error("An employee must be INACTIVE before they can be archived.");
+      }
+      throw new Error("This action requires employee status " + transition.from +
+        ". Current status: " + previousEmployeeStatus + ".");
+    }
+
+    linkedAccount = getUserByEmployeeId_(id);
+    if (linkedAccount) {
+      if (linkedAccount.role !== APP_CONFIG.ROLES.EMPLOYEE) {
+        throw new Error("The linked account is not an employee account. Resolve the account role before changing employee status.");
+      }
+      accountRowNumber = linkedAccount.rowNumber;
+      previousAccountStatus = linkedAccount.status;
+    }
+
+    // IMPORTANT: Do not call setUserStatus_ here. That helper also changes
+    // the employee row, which caused the old lifecycle flow to change ACTIVE
+    // to INACTIVE and then incorrectly reject its own status check.
+    // Both records are now written together under this one script lock.
     try {
-      requireEmployeeEditPermission_(actor);
-      const values = sheet.getDataRange().getValues();
-      let rowNumber = 0;
-      for (let i = 1; i < values.length; i++) {
-        if (normalizeEmployeeId_(values[i][map.Employee_ID]) !== id) continue;
-        if (rowNumber) throw new Error("Duplicate Employee_ID detected.");
-        rowNumber = i + 1;
-        const currentStatus = normalizeStatus_(values[i][map.Status]);
-        if (currentStatus !== transition.from) {
-          if (command === "ARCHIVE" && currentStatus === "ACTIVE") {
-            throw new Error("An employee must be INACTIVE before they can be archived.");
-          }
-          throw new Error("This action requires employee status " + transition.from +
-            ". Current status: " + currentStatus + ".");
+      if (linkedAccount && previousAccountStatus !== desiredAccountStatus) {
+        userSheet.getRange(accountRowNumber, userMap.Status + 1).setValue(desiredAccountStatus);
+        userSheet.getRange(accountRowNumber, userMap.Updated_At + 1).setValue(new Date());
+        accountWritten = true;
+      }
+
+      employeeSheet.getRange(employeeRowNumber, employeeMap.Status + 1).setValue(transition.to);
+      employeeSheet.getRange(employeeRowNumber, employeeMap.Updated_At + 1).setValue(new Date());
+      employeeWritten = true;
+
+      // Revoke active sessions whenever the linked account is not ACTIVE.
+      if (linkedAccount && desiredAccountStatus !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
+        revokeUserSessionsUnlocked_(linkedAccount.userId);
+      }
+    } catch (writeError) {
+      // Best-effort rollback keeps the two status columns aligned if a sheet
+      // write or session revocation fails partway through the operation.
+      if (employeeWritten) {
+        try {
+          employeeSheet.getRange(employeeRowNumber, employeeMap.Status + 1).setValue(previousEmployeeStatus);
+        } catch (rollbackEmployeeError) {
+          console.error("Employee lifecycle rollback failed: " + rollbackEmployeeError.message);
         }
       }
-      if (!rowNumber) throw new Error("Employee record not found.");
-      sheet.getRange(rowNumber, map.Status + 1).setValue(transition.to);
-      sheet.getRange(rowNumber, map.Updated_At + 1).setValue(new Date());
-    } finally {
-      lock.releaseLock();
-    }
-  } catch (error) {
-    // Keep employee and account access aligned if the employee update fails.
-    if (linkedAccount && accountStatusChanged && previousAccountStatus) {
-      try {
-        setUserStatus_(actor, linkedAccount.userId, previousAccountStatus);
-      } catch (rollbackError) {
-        console.error("Employee lifecycle account rollback failed: " + rollbackError.message);
+      if (accountWritten) {
+        try {
+          userSheet.getRange(accountRowNumber, userMap.Status + 1).setValue(previousAccountStatus);
+        } catch (rollbackAccountError) {
+          console.error("Employee account lifecycle rollback failed: " + rollbackAccountError.message);
+        }
       }
+      throw writeError;
     }
-    throw error;
+  } finally {
+    lock.releaseLock();
   }
 
   writeAuditLog_(actor.userId, actor.role, transition.audit, "EMPLOYEE", id, {
@@ -487,6 +516,7 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
     newStatus: transition.to,
     linkedUserId: linkedAccount ? linkedAccount.userId : ""
   });
+
   return {
     ok: true,
     employeeId: id,
@@ -496,6 +526,7 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
     message: "Employee and linked account status updated successfully."
   };
 }
+
 
 /** Updates an existing employee record; permission is rechecked on the server. */
 function updateEmployee_(actor, employeeId, data) {
