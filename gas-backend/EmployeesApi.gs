@@ -28,6 +28,7 @@ function handleEmployeeApiAction_(action, body) {
   }
 
   if (action === "createEmployee") {
+    requireEmployeeEditPermission_(authenticatedUser);
     const actor = buildActorContext_(authenticatedUser);
     return createEmployee_(actor, body.employee || {});
   }
@@ -110,10 +111,8 @@ function getEmployeePositions_() {
  * row is removed so the UI cannot report a completed onboarding.
  */
 function createEmployee_(actor, data) {
-  const currentActor = assertActor_(actor);
-  if (![APP_CONFIG.ROLES.DEVELOPER, APP_CONFIG.ROLES.ADMIN].includes(currentActor.role)) {
-    throw new Error("You are not authorized to create employee records.");
-  }
+  // Recheck the current database permission; never trust browser visibility.
+  const currentActor = requireEmployeeEditPermission_(actor);
 
   const employee = {
     firstName: employeeDirectoryText_(data.firstName),
@@ -167,7 +166,8 @@ function createEmployee_(actor, data) {
   lock.waitLock(10000);
 
   try {
-    assertActor_(actor);
+    // Recheck inside the write lock so a revoked permission cannot race onboarding.
+    requireEmployeeEditPermission_(actor);
     validateEmployeeDepartmentPosition_(employee.departmentId, employee.positionId);
 
     const existing = sheet.getDataRange().getValues();
@@ -401,19 +401,14 @@ function employeeDirectoryDate_(value) {
  * ACTIVE -> INACTIVE -> ARCHIVED; restore returns ARCHIVED to INACTIVE.
  */
 function updateEmployeeLifecycle_(actor, employeeId, action) {
+  // Centralized server-side permission check for every lifecycle transition.
+  const authorizedActor = requireEmployeeEditPermission_(actor);
+  actor = { userId: authorizedActor.userId, role: authorizedActor.role };
   const id = normalizeEmployeeId_(employeeId);
   const command = employeeDirectoryText_(action).toUpperCase();
   if (!id) throw new Error("Employee ID is required.");
   if (!["DEACTIVATE", "REACTIVATE", "ARCHIVE", "RESTORE"].includes(command)) {
     throw new Error("Invalid employee lifecycle action.");
-  }
-
-  const authenticated = getUserById_(actor.userId);
-  if (actor.role === APP_CONFIG.ROLES.ADMIN && !authenticated.canEditEmployees) {
-    throw new Error("You do not have permission to manage employee records.");
-  }
-  if (![APP_CONFIG.ROLES.ADMIN, APP_CONFIG.ROLES.DEVELOPER].includes(actor.role)) {
-    throw new Error("You are not authorized to manage employee records.");
   }
 
   const transitions = {
@@ -429,11 +424,7 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
   try {
-    const freshActor = assertActor_(actor);
-    const freshUser = getUserById_(freshActor.userId);
-    if (freshActor.role === APP_CONFIG.ROLES.ADMIN && !freshUser.canEditEmployees) {
-      throw new Error("Employee management permission has been revoked.");
-    }
+    const freshActor = requireEmployeeEditPermission_(actor);
     const values = sheet.getDataRange().getValues();
     let rowNumber = 0;
     for (let i = 1; i < values.length; i++) {
@@ -464,13 +455,10 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
 
 /** Updates an existing employee record; permission is rechecked on the server. */
 function updateEmployee_(actor, employeeId, data) {
-  const currentActor = assertActor_(actor);
+  const currentActor = requireEmployeeEditPermission_(actor);
+  actor = { userId: currentActor.userId, role: currentActor.role };
   if (data && data.lifecycleAction) {
     return updateEmployeeLifecycle_(currentActor, employeeId, data.lifecycleAction);
-  }
-  const authenticated = getUserById_(currentActor.userId);
-  if (currentActor.role === APP_CONFIG.ROLES.ADMIN && !authenticated.canEditEmployees) {
-    throw new Error("You do not have permission to edit employee records.");
   }
   const id = normalizeEmployeeId_(employeeId);
   if (!id) throw new Error("Employee ID is required.");
@@ -497,9 +485,7 @@ function updateEmployee_(actor, employeeId, data) {
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
   let rowNumber;
   try {
-    const freshActor = assertActor_(actor);
-    const freshUser = getUserById_(freshActor.userId);
-    if (freshActor.role === APP_CONFIG.ROLES.ADMIN && !freshUser.canEditEmployees) throw new Error("Employee edit permission has been revoked.");
+    const freshActor = requireEmployeeEditPermission_(actor);
     validateEmployeeDepartmentPosition_(employee.departmentId, employee.positionId);
     const values = sheet.getDataRange().getValues();
     let originalEmail = "";
