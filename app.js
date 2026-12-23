@@ -433,19 +433,12 @@ async function renderEmployeesPage() {
     const viewButton = event.target.closest("[data-employee-view]");
     if (viewButton) {
       const employeeId = viewButton.dataset.employeeView;
+      viewButton.disabled = true;
       try {
         const result = await callPayrollApi({action:"listEmployees",sessionToken:session.token});
         const employee = (Array.isArray(result.employees) ? result.employees : [])
           .find(item => String(item.employeeId) === String(employeeId));
         if (!employee) throw new Error("Employee record could not be found.");
-        const profileId = "employee-profile-panel";
-        let profile = $(profileId);
-        if (!profile) {
-          profile = document.createElement("section");
-          profile.id = profileId;
-          profile.className = "content-card";
-          list.parentNode.insertBefore(profile, list);
-        }
         const fields = [
           ["Employee ID", employee.employeeId],
           ["First name", employee.firstName],
@@ -459,16 +452,61 @@ async function renderEmployeesPage() {
           ["Hire date", employee.hireDate],
           ["Employment status", employee.status]
         ];
-        profile.innerHTML = '<div class="section-heading" style="margin-top:0"><div><p class="eyebrow">EMPLOYEE PROFILE</p><h2>' +
+        const previousOverflow = document.body.style.overflow;
+        const previousFocus = viewButton;
+        const modal = document.createElement("div");
+        modal.className = "employee-modal-backdrop";
+        modal.id = "employee-profile-modal";
+        modal.innerHTML = '<section class="employee-modal" role="dialog" aria-modal="true" aria-labelledby="employee-modal-title" tabindex="-1">' +
+          '<header class="employee-modal-header"><div><p class="eyebrow">EMPLOYEE PROFILE</p><h2 id="employee-modal-title">' +
           escapeHtml(employee.fullName || "Employee") + '</h2><p>Read-only employee information</p></div>' +
-          '<button class="secondary-button" id="close-employee-profile" type="button">Close</button></div>' +
-          '<div class="detail-grid">' + fields.map(([label,value]) =>
-            '<div><small>' + escapeHtml(label) + '</small><strong>' + escapeHtml(value || "—") + '</strong></div>'
-          ).join("") + '</div>';
-        $("close-employee-profile").addEventListener("click", () => profile.remove());
-        profile.scrollIntoView({behavior:"smooth",block:"start"});
+          '<button class="employee-modal-close" type="button" aria-label="Close employee profile">×</button></header>' +
+          '<div class="employee-modal-body"><div class="employee-profile-grid">' + fields.map(([label,value]) =>
+            '<div class="employee-profile-field"><small>' + escapeHtml(label) + '</small><strong>' +
+            escapeHtml(value || "—") + '</strong></div>'
+          ).join("") + '</div></div>' +
+          '<footer class="employee-modal-footer"><button class="primary-button employee-modal-done" type="button">Done</button></footer></section>';
+        document.body.appendChild(modal);
+        document.body.style.overflow = "hidden";
+        const closeModal = () => {
+          if (!modal.isConnected) return;
+          modal.classList.remove("is-open");
+          modal.classList.add("is-closing");
+          document.removeEventListener("keydown", handleModalKeydown);
+          window.setTimeout(() => {
+            modal.remove();
+            document.body.style.overflow = previousOverflow;
+            if (previousFocus && previousFocus.isConnected) previousFocus.focus();
+          }, 210);
+        };
+        const handleModalKeydown = keyEvent => {
+          if (keyEvent.key === "Escape") {
+            keyEvent.preventDefault();
+            closeModal();
+          }
+          if (keyEvent.key === "Tab") {
+            const controls = modal.querySelectorAll("button:not([disabled])");
+            if (!controls.length) return;
+            const first = controls[0], last = controls[controls.length - 1];
+            if (keyEvent.shiftKey && document.activeElement === first) {
+              keyEvent.preventDefault(); last.focus();
+            } else if (!keyEvent.shiftKey && document.activeElement === last) {
+              keyEvent.preventDefault(); first.focus();
+            }
+          }
+        };
+        modal.addEventListener("click", modalEvent => {
+          if (modalEvent.target === modal || modalEvent.target.closest(".employee-modal-close,.employee-modal-done")) closeModal();
+        });
+        document.addEventListener("keydown", handleModalKeydown);
+        requestAnimationFrame(() => {
+          modal.classList.add("is-open");
+          modal.querySelector(".employee-modal-close").focus();
+        });
       } catch (error) {
         alert(error.message || "Could not open employee profile.");
+      } finally {
+        viewButton.disabled = false;
       }
       return;
     }
