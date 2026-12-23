@@ -1,0 +1,1 @@
+{"name":"STIKI Daily Time","short_name":"Daily Time","description":"STIKI employee attendance portal","start_url":"./","scope":"./","display":"standalone","background_color":"#f5f8f6","theme_color":"#10383d","icons":[{"src":"../assets/stiki-logo.svg","sizes":"any","type":"image/svg+xml","purpose":"any"}]}
