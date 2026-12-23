@@ -32,6 +32,7 @@ const APP_CONFIG = Object.freeze({
     ATTENDANCE_ADJUSTMENTS: "Attendance_Adjustments",
     SHIFTS: "Shifts",
     SHIFT_ASSIGNMENTS: "Shift_Assignments",
+    WORK_SCHEDULES: "Work_Schedules",
     LEAVE_RECORDS: "Leave_Records",
     PAYROLL: "Payroll",
     PAYROLL_DETAILS: "Payroll_Details",
@@ -104,6 +105,11 @@ const SHEET_HEADERS = Object.freeze({
   Shift_Assignments: [
     "Assignment_ID", "Employee_ID", "Shift_ID", "Effective_From",
     "Effective_To", "Status", "Created_At", "Created_By"
+  ],
+
+  Work_Schedules: [
+    "Schedule_ID", "Employee_ID", "Work_Date", "Day_Type", "Shift_ID",
+    "Status", "Notes", "Created_At", "Created_By", "Updated_At", "Updated_By"
   ],
 
   Leave_Records: [
