@@ -998,8 +998,29 @@ $("sign-out-button").addEventListener("click", async () => {
 });
 
 if (form) {
+  // Require an intentional user gesture before processing a login submission.
+  // Password-manager autofill alone must never authenticate the user.
+  let explicitLoginIntent = false;
+  const markExplicitLoginIntent = event => {
+    if (event.isTrusted) explicitLoginIntent = true;
+  };
+  signInButton.addEventListener("click", markExplicitLoginIntent, true);
+  form.addEventListener("keydown", event => {
+    if (event.isTrusted && event.key === "Enter" && !event.isComposing) {
+      explicitLoginIntent = true;
+    }
+  }, true);
+
   form.addEventListener("submit", async event => {
     event.preventDefault();
+    if (!explicitLoginIntent) {
+      signInButton.disabled = false;
+      signInButton.textContent = "Sign in";
+      form.removeAttribute("aria-busy");
+      showMessage("Your credentials were filled in, but you are not signed in. Select Sign in to continue.", "info");
+      return;
+    }
+    explicitLoginIntent = false;
 
     const userId = userIdInput.value.trim();
     const password = passwordInput.value;
