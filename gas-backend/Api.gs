@@ -127,6 +127,16 @@ function dispatchApiAction_(action, body) {
     return handleAttendanceApiAction_(action, body);
   }
 
+  // Archive administration and history.
+  const archiveActions = [
+    "getArchiveStatus",
+    "runArchiveNow"
+  ];
+
+  if (archiveActions.includes(action)) {
+    return handleArchiveApiAction_(action, body);
+  }
+
   // Employee directory and employee onboarding.
   const employeeActions = [
     "listEmployees",
