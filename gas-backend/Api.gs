@@ -116,8 +116,14 @@ function dispatchApiAction_(action, body) {
     return logoutUser_(body.sessionToken);
   }
 
-  // Employee directory.
-  if (action === "listEmployees") {
+  // Employee directory and employee onboarding.
+  const employeeActions = [
+    "listEmployees",
+    "getEmployeeFormOptions",
+    "createEmployee"
+  ];
+
+  if (employeeActions.includes(action)) {
     return handleEmployeeApiAction_(action, body);
   }
 
