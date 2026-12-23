@@ -295,3 +295,23 @@ img.brand-mark,img.workspace-logo{
 img.brand-mark{width:46px!important;height:46px!important;min-width:46px!important;flex:0 0 46px!important}
 img.sidebar-brand-logo{width:46px;height:46px;object-fit:contain}
 img.workspace-logo{width:38px!important;height:38px!important;min-width:38px!important;flex:0 0 38px!important;border-radius:50%!important}
+
+
+/* Reliable page and sidebar scrolling */
+html,body{min-height:100%;height:auto;overflow-x:hidden;overflow-y:auto!important}
+#dashboard-view{min-height:100vh}
+.app-shell{min-height:100vh;height:auto;overflow:visible}
+.sidebar{height:100vh;min-height:0;overflow:hidden}
+.sidebar nav{display:block;flex:1 1 auto;min-height:0;max-height:100%;overflow-x:hidden;overflow-y:auto!important;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;scrollbar-width:thin;scrollbar-color:rgba(190,220,207,.55) rgba(255,255,255,.07)}
+.sidebar nav::-webkit-scrollbar{width:8px}
+.sidebar nav::-webkit-scrollbar-track{background:rgba(255,255,255,.07);border-radius:8px}
+.sidebar nav::-webkit-scrollbar-thumb{background:rgba(190,220,207,.55);border:2px solid var(--stiki-teal-deep);border-radius:8px}
+.sidebar nav::-webkit-scrollbar-thumb:hover{background:rgba(220,241,230,.85)}
+.main-area{min-height:100vh;min-height:100dvh;overflow:visible}
+.page-wrap{min-height:calc(100vh - 72px);overflow:visible}
+#page-content{min-width:0;overflow:visible}
+@media(max-width:680px){
+ .sidebar{height:100vh;height:100dvh;max-height:100dvh}
+ .main-area{min-height:100vh;min-height:100dvh}
+ body{overscroll-behavior-y:auto}
+}
