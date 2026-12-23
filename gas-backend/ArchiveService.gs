@@ -261,11 +261,6 @@ function appendArchiveIndex_(archiveRecordId, category, sourceName, archiveId, a
     : [];
   if (existing.includes(archiveRecordId)) return;
 
-  const dates = eligible.map(item => {
-    const date = item.values[mapForSourceDate_(category, item.values)];
-    return date instanceof Date ? date : new Date(date);
-  }).filter(date => !isNaN(date.getTime())).sort((a, b) => a - b);
-
   const sourceMap = getHeaderMap_(getSheet_(sourceName));
   const dateIndex = sourceMap[mapForSourceDate_(category)];
   const validDates = eligible.map(item => {
