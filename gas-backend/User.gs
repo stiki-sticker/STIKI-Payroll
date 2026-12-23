@@ -395,6 +395,18 @@ function resetUserPassword_(actor, targetUserId, temporaryPassword) {
  * Activates, deactivates or locks an account.
  * Non-active status revokes all sessions for the target account.
  */
+/**
+ * Activates, deactivates or locks an account and synchronizes the linked
+ * employee's employment status for ACTIVE/INACTIVE account transitions.
+ *
+ * LOCKED is an access-control state, not an employment state, so it does not
+ * modify the employee record. INACTIVE and ACTIVE account states map to the
+ * same employee statuses. Archived employees cannot have their accounts
+ * activated until the employee is restored.
+ *
+ * All sheet mutations happen under one script lock. Non-active account states
+ * revoke all existing sessions.
+ */
 function setUserStatus_(actor, targetUserId, newStatus) {
   const status = normalizeStatus_(newStatus);
 
@@ -406,15 +418,21 @@ function setUserStatus_(actor, targetUserId, newStatus) {
     throw new Error("Invalid account status.");
   }
 
-  const sheet = getUsersSheet_();
-  const map = getHeaderMap_(sheet);
-  requireColumns_(map, ["Status", "Updated_At", "Role", "User_ID"]);
+  const userSheet = getUsersSheet_();
+  const userMap = getHeaderMap_(userSheet);
+  requireColumns_(userMap, ["Status", "Updated_At", "Role", "User_ID", "Employee_ID"]);
 
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
 
   let currentActor;
   let target;
+  let employeeSheet = null;
+  let employeeMap = null;
+  let employeeRowNumber = 0;
+  let previousEmployeeStatus = "";
+  let employeeStatusChanged = false;
+  let previousUserStatus = "";
 
   try {
     currentActor = assertActor_(actor);
@@ -448,10 +466,10 @@ function setUserStatus_(actor, targetUserId, newStatus) {
       target.status === APP_CONFIG.ACCOUNT_STATUS.ACTIVE &&
       status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE
     ) {
-      const values = sheet.getDataRange().getValues();
+      const values = userSheet.getDataRange().getValues();
       const activeAdmins = values.slice(1).filter(function(row) {
-        return normalizeRole_(row[map.Role]) === APP_CONFIG.ROLES.ADMIN &&
-          normalizeStatus_(row[map.Status]) === APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
+        return normalizeRole_(row[userMap.Role]) === APP_CONFIG.ROLES.ADMIN &&
+          normalizeStatus_(row[userMap.Status]) === APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
       }).length;
 
       if (activeAdmins <= 1) {
@@ -459,25 +477,116 @@ function setUserStatus_(actor, targetUserId, newStatus) {
       }
     }
 
-    sheet.getRange(target.rowNumber, map.Status + 1).setValue(status);
-    sheet.getRange(target.rowNumber, map.Updated_At + 1).setValue(new Date());
+    // Resolve and validate the linked employee before changing the account.
+    // This prevents activating an archived employee through User Management.
+    if (
+      target.employeeId &&
+      (status === APP_CONFIG.ACCOUNT_STATUS.ACTIVE ||
+       status === APP_CONFIG.ACCOUNT_STATUS.INACTIVE)
+    ) {
+      employeeSheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+      employeeMap = getHeaderMap_(employeeSheet);
+      requireColumns_(employeeMap, ["Employee_ID", "Status", "Updated_At"]);
+
+      const employeeValues = employeeSheet.getDataRange().getValues();
+      for (let i = 1; i < employeeValues.length; i++) {
+        if (normalizeEmployeeId_(employeeValues[i][employeeMap.Employee_ID]) !== target.employeeId) {
+          continue;
+        }
+        if (employeeRowNumber) {
+          throw new Error("Duplicate employee records found for this account. Resolve the employee records before changing account status.");
+        }
+        employeeRowNumber = i + 1;
+        previousEmployeeStatus = normalizeStatus_(employeeValues[i][employeeMap.Status]);
+      }
+
+      if (!employeeRowNumber) {
+        throw new Error("The linked employee record was not found. Account status was not changed.");
+      }
+
+      if (
+        status === APP_CONFIG.ACCOUNT_STATUS.ACTIVE &&
+        previousEmployeeStatus === "ARCHIVED"
+      ) {
+        throw new Error("This employee is ARCHIVED. Restore the employee before activating the linked account.");
+      }
+    }
+
+    previousUserStatus = target.status;
+
+    // Account and employee status changes are performed while holding the
+    // same lock so concurrent lifecycle operations cannot interleave.
+    userSheet.getRange(target.rowNumber, userMap.Status + 1).setValue(status);
+    userSheet.getRange(target.rowNumber, userMap.Updated_At + 1).setValue(new Date());
+
+    if (
+      employeeRowNumber &&
+      (status === APP_CONFIG.ACCOUNT_STATUS.ACTIVE ||
+       status === APP_CONFIG.ACCOUNT_STATUS.INACTIVE)
+    ) {
+      const desiredEmployeeStatus = status === APP_CONFIG.ACCOUNT_STATUS.ACTIVE
+        ? "ACTIVE"
+        : "INACTIVE";
+
+      if (previousEmployeeStatus !== desiredEmployeeStatus) {
+        employeeSheet.getRange(employeeRowNumber, employeeMap.Status + 1).setValue(desiredEmployeeStatus);
+        employeeSheet.getRange(employeeRowNumber, employeeMap.Updated_At + 1).setValue(new Date());
+        employeeStatusChanged = true;
+      }
+    }
 
     if (status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
       revokeUserSessionsUnlocked_(target.userId);
     }
+  } catch (error) {
+    // Best-effort rollback protects against a partial two-sheet write.
+    if (target && previousUserStatus) {
+      try {
+        userSheet.getRange(target.rowNumber, userMap.Status + 1).setValue(previousUserStatus);
+      } catch (rollbackUserError) {
+        console.error("User status rollback failed: " + rollbackUserError.message);
+      }
+    }
+    if (employeeStatusChanged && employeeSheet && employeeMap && employeeRowNumber) {
+      try {
+        employeeSheet.getRange(employeeRowNumber, employeeMap.Status + 1).setValue(previousEmployeeStatus);
+      } catch (rollbackEmployeeError) {
+        console.error("Employee status rollback failed: " + rollbackEmployeeError.message);
+      }
+    }
+    throw error;
   } finally {
     lock.releaseLock();
   }
 
   writeAuditLog_(
     currentActor.userId, currentActor.role, "CHANGE_USER_STATUS", "USER",
-    target.userId, { employeeId: target.employeeId, status: status }
+    target.userId, {
+      employeeId: target.employeeId,
+      previousStatus: previousUserStatus,
+      status: status,
+      employeeStatus: employeeRowNumber ? (status === APP_CONFIG.ACCOUNT_STATUS.LOCKED ? previousEmployeeStatus : status) : "NO_LINKED_EMPLOYEE"
+    }
   );
+
+  if (employeeStatusChanged) {
+    writeAuditLog_(
+      currentActor.userId, currentActor.role, "SYNC_EMPLOYEE_STATUS_FROM_ACCOUNT",
+      "EMPLOYEE", target.employeeId, {
+        previousStatus: previousEmployeeStatus,
+        newStatus: status,
+        linkedUserId: target.userId
+      }
+    );
+  }
 
   return {
     ok: true,
     userId: target.userId,
-    status: status
+    employeeId: target.employeeId,
+    status: status,
+    employeeStatus: employeeRowNumber ? (status === APP_CONFIG.ACCOUNT_STATUS.LOCKED ? previousEmployeeStatus : status) : "NO_LINKED_EMPLOYEE",
+    employeeSynchronized: employeeStatusChanged
   };
 }
 
