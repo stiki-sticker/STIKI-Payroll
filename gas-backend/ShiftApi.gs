@@ -91,7 +91,6 @@ function saveShift_(actor, data) {
   let shiftId = id;
   let rowNumber = 0;
   try {
-    assertActor_(actor);
     const rows = sheet.getLastRow() > 1
       ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues()
       : [];
