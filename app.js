@@ -435,7 +435,7 @@ async function renderEmployeesPage() {
         const historyModal = document.createElement("div");
         historyModal.id = "employee-history-modal";
         historyModal.className = "employee-modal-backdrop employee-history-backdrop";
-        historyModal.innerHTML = '<section class="employee-modal employee-history-modal" role="dialog" aria-modal="false" aria-labelledby="employee-history-title" tabindex="-1">' +
+        historyModal.innerHTML = '<section class="employee-modal employee-history-modal" role="dialog" aria-modal="true" aria-labelledby="employee-history-title" tabindex="-1">' +
           '<header class="employee-modal-header"><div><p class="eyebrow">EMPLOYEE HISTORY</p><h2 id="employee-history-title">' +
           escapeHtml(employeeId) + '</h2><p>' + events.length + ' recorded event(s)</p></div>' +
           '<button class="employee-modal-close" type="button" aria-label="Close employee history">×</button></header>' +
