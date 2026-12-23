@@ -67,7 +67,7 @@ The existing Attendance sheet is retained for compatibility. New sheets:
 - Shifts
 - Shift_Assignments
 
-The new sheets are added through the existing setupDatabase() migration, which preserves existing rows and appends missing headers.
+The new sheets are added through the existing setupDatabase() migration, which preserves existing rows and appends missing headers. Archive metadata is tracked in Archive_Index and Archive_Run_Log. Archived records are stored in a separate archive spreadsheet, not mixed into the active operational workbook.
 
 ## Implementation sequence
 
