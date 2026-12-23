@@ -563,3 +563,50 @@ body::-webkit-scrollbar,
  background:transparent!important;
  border:0!important;
 }
+
+
+/* Refined dark STIKI sidebar: single brand mark, no duplicate workspace logo */
+.sidebar{
+ background:#101416!important;
+ color:#f3f6f4!important;
+ border-right:1px solid #242c2d!important;
+}
+.sidebar-brand{color:#f4f6f5!important}
+.sidebar-brand b{color:#c7d7cf!important}
+.sidebar-brand .brand-mark{
+ background:transparent!important;
+ border-radius:0!important;
+ object-fit:contain;
+}
+.workspace-switch{
+ min-height:62px;
+ background:#1b2223!important;
+ border:1px solid #303a39!important;
+ border-radius:13px!important;
+ padding:13px 15px!important;
+ color:#f3f6f4!important;
+}
+.workspace-switch-copy{display:block;min-width:0}
+.workspace-switch strong{color:#f3f6f4!important;font-size:13px!important}
+.workspace-switch small{color:#a8b8b0!important;font-size:11px!important}
+.switch-chevron{color:#a8b8b0!important}
+.sidebar nav{scrollbar-width:none}
+.nav-label{color:#93a69c!important}
+.nav-link{color:#c3cec8!important}
+.nav-icon{color:#9bb2a6!important}
+.nav-link:hover{background:#202a28!important;color:#fff!important}
+.nav-link.active{
+ background:#e5f1e9!important;
+ color:#183b34!important;
+ box-shadow:inset 0 0 0 1px rgba(255,255,255,.15);
+}
+.nav-link.active .nav-icon{color:#315e50!important}
+.sidebar-bottom{border-top:1px solid #303a39!important}
+.profile-avatar{background:#e1eee6!important;color:#183b34!important}
+.user-copy strong{color:#f3f6f4!important}
+.user-copy small{color:#a6b6ae!important}
+.sign-out-button{color:#c2cec7!important}
+.sign-out-button:hover{background:#202a28!important;color:#fff!important}
+@media(max-width:680px){
+ .sidebar{background:#101416!important}
+}
