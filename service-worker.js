@@ -1,11 +1,12 @@
-const CACHE_NAME = "stiki-payroll-shell-v16";
+const CACHE_NAME = "stiki-payroll-shell-v17";
 
 const APP_SHELL = [
   "./",
   "./index.html",
   "./styles.css",
   "./app.js?v=20261223-9",
-  "./manifest.webmanifest"
+  "./manifest.webmanifest",
+  "./assets/stiki-logo.svg"
 ];
 
 self.addEventListener("install", (event) => {
