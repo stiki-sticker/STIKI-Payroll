@@ -308,6 +308,7 @@ async function renderEmployeesPage() {
           const status=String(employee.status||'').toUpperCase();
           let actions='';
           actions += '<button class="secondary-button" type="button" data-employee-view="'+id+'">View Profile</button> ';
+          actions += '<button class="secondary-button" type="button" data-employee-history="'+id+'">History</button> ';
           if (canManage) {
             actions += '<button class="secondary-button" type="button" data-employee-edit="'+id+'">Edit</button> ';
             if(status==='ACTIVE') actions += '<button class="secondary-button" type="button" data-employee-lifecycle="DEACTIVATE" data-employee-id="'+id+'">Deactivate</button>';
@@ -365,6 +366,47 @@ async function renderEmployeesPage() {
       } catch(error) {
         alert(error.message || "Employee status could not be changed.");
         lifecycleButton.disabled = false;
+      }
+      return;
+    }
+
+    const historyButton = event.target.closest("[data-employee-history]");
+    if (historyButton) {
+      const employeeId = historyButton.dataset.employeeHistory;
+      historyButton.disabled = true;
+      try {
+        const result = await callPayrollApi({
+          action: "listEmployees",
+          sessionToken: session.token,
+          employeeHistoryId: employeeId
+        });
+        const historyId = "employee-history-panel";
+        let panel = $(historyId);
+        if (!panel) {
+          panel = document.createElement("section");
+          panel.id = historyId;
+          panel.className = "content-card";
+          list.parentNode.insertBefore(panel, list);
+        }
+        const events = Array.isArray(result.history) ? result.history : [];
+        panel.innerHTML = '<div class="section-heading" style="margin-top:0"><div><p class="eyebrow">EMPLOYEE HISTORY</p><h2>' +
+          escapeHtml(employeeId) + '</h2><p>' + events.length + ' recorded event(s)</p></div>' +
+          '<button class="secondary-button" id="close-employee-history" type="button">Close</button></div>' +
+          (events.length ? '<div style="overflow-x:auto"><table class="data-table" style="width:100%;border-collapse:collapse">' +
+            '<thead><tr><th style="text-align:left;padding:10px">Date and time</th><th style="text-align:left;padding:10px">Action</th>' +
+            '<th style="text-align:left;padding:10px">Performed by</th><th style="text-align:left;padding:10px">Details</th></tr></thead><tbody>' +
+            events.map(item => '<tr><td style="padding:10px;white-space:nowrap">' + escapeHtml(item.timestamp || "—") + '</td>' +
+              '<td style="padding:10px">' + escapeHtml(String(item.action || "").replace(/_/g, " ")) + '</td>' +
+              '<td style="padding:10px">' + escapeHtml(item.actorRole || "—") + '<br><small>' + escapeHtml(item.actorUserId || "—") + '</small></td>' +
+              '<td style="padding:10px">' + escapeHtml(item.summary || "—") + '</td></tr>').join("") +
+            '</tbody></table></div>' : '<p>No employee audit events have been recorded yet.</p>') +
+          '<p class="form-help">Only actions recorded in the audit log are shown. Older changes that were not logged cannot be reconstructed.</p>';
+        $("close-employee-history").addEventListener("click", () => panel.remove());
+        panel.scrollIntoView({behavior:"smooth",block:"start"});
+      } catch (error) {
+        alert(error.message || "Could not load employee history.");
+      } finally {
+        historyButton.disabled = false;
       }
       return;
     }
