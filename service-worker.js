@@ -1,10 +1,10 @@
-const CACHE_NAME = "stiki-payroll-shell-v27";
+const CACHE_NAME = "stiki-payroll-shell-v28";
 
 const APP_SHELL = [
   "./",
   "./index.html",
-  "./styles.css?v=20261223-20",
-  "./app.js?v=20261223-20",
+  "./styles.css?v=20261223-21",
+  "./app.js?v=20261223-21",
   "./manifest.webmanifest",
   "./assets/stiki-logo.svg"
 ];
