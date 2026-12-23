@@ -23,6 +23,11 @@ function handleEmployeeApiAction_(action, body) {
     return createEmployee_(actor, body.employee || {});
   }
 
+  if (action === "getEmployeeForEdit") {
+    requireEmployeeEditPermission_(authenticatedUser);
+    return getEmployeeForEdit_(body.employeeId);
+  }
+
   if (action === "updateEmployee") {
     const actor = buildActorContext_(authenticatedUser);
     requireEmployeeEditPermission_(authenticatedUser);
@@ -433,4 +438,23 @@ function updateEmployee_(actor, employeeId, data) {
   } finally { lock.releaseLock(); }
   writeAuditLog_(currentActor.userId,currentActor.role,"UPDATE_EMPLOYEE","EMPLOYEE",id,{departmentId:employee.departmentId,positionId:employee.positionId});
   return {ok:true,employeeId:id,message:"Employee record updated successfully."};
+}
+
+
+/** Returns edit-form fields only after the edit permission has been verified. */
+function getEmployeeForEdit_(employeeId) {
+  const id = normalizeEmployeeId_(employeeId);
+  if (!id) throw new Error("Employee ID is required.");
+  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status"]);
+  const values = sheet.getDataRange().getValues();
+  let found = null;
+  for (let i=1;i<values.length;i++) if (normalizeEmployeeId_(values[i][map.Employee_ID])===id) {
+    if (found) throw new Error("Duplicate Employee_ID detected.");
+    const row=values[i];
+    found={employeeId:id,firstName:employeeDirectoryText_(row[map.First_Name]),middleName:employeeDirectoryText_(row[map.Middle_Name]),lastName:employeeDirectoryText_(row[map.Last_Name]),email:employeeDirectoryText_(row[map.Email]),mobile:employeeDirectoryText_(row[map.Mobile]),departmentId:employeeDirectoryText_(row[map.Department_ID]),positionId:employeeDirectoryText_(row[map.Position_ID]),employmentType:employeeDirectoryText_(row[map.Employment_Type]),hireDate:employeeDirectoryDate_(row[map.Hire_Date]),basicSalary:row[map.Basic_Salary] === "" ? "" : row[map.Basic_Salary],status:normalizeStatus_(row[map.Status])};
+  }
+  if (!found) throw new Error("Employee record not found.");
+  return {ok:true,employee:found};
 }
