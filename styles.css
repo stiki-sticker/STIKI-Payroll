@@ -450,3 +450,31 @@ html,body{min-height:100%;height:auto;overflow-x:hidden;overflow-y:auto!importan
 @media(prefers-reduced-motion:reduce){
  .employee-modal-backdrop,.employee-modal,.employee-profile-field,.employee-modal-close{transition:none!important}
 }
+
+
+/* Branded sign-in progress overlay */
+.login-progress-overlay{
+ position:fixed;inset:0;z-index:2000;display:grid;place-items:center;padding:24px;
+ background:rgba(9,35,34,.54);backdrop-filter:blur(7px);-webkit-backdrop-filter:blur(7px);
+ opacity:0;visibility:hidden;transition:opacity .18s ease,visibility .18s ease;
+}
+.login-progress-overlay.is-visible{opacity:1;visibility:visible}
+.login-progress-card{
+ display:flex;flex-direction:column;align-items:center;width:min(100%,360px);padding:34px 30px 30px;
+ border:1px solid rgba(255,255,255,.8);border-radius:22px;background:#fff;
+ box-shadow:0 25px 80px rgba(4,28,27,.25);
+ transform:translateY(12px) scale(.98);transition:transform .22s cubic-bezier(.2,.75,.25,1);
+}
+.login-progress-overlay.is-visible .login-progress-card{transform:translateY(0) scale(1)}
+.login-progress-mark{display:grid;place-items:center;width:62px;height:62px;margin-bottom:19px;border-radius:18px;background:#eaf4ef}
+.login-progress-mark img{width:43px;height:43px;object-fit:contain}
+.login-progress-spinner{width:34px;height:34px;margin:0 0 17px;border:3px solid #dcebe3;border-top-color:var(--stiki-teal);border-right-color:var(--stiki-teal);border-radius:50%;animation:stiki-login-spin .8s linear infinite}
+.login-progress-card h2{margin:0;color:var(--stiki-teal-deep);font-size:19px;letter-spacing:-.3px}
+.login-progress-message{min-height:22px;margin:9px 0 0;color:#526b61;font-size:13px;text-align:center;line-height:1.6}
+.login-progress-note{margin-top:15px;color:#99a89f;font-size:10px;letter-spacing:.2px}
+@keyframes stiki-login-spin{to{transform:rotate(360deg)}}
+#login-form[aria-busy="true"] .primary-button{opacity:.72;cursor:wait}
+@media(prefers-reduced-motion:reduce){
+ .login-progress-overlay,.login-progress-card{transition:none!important}
+ .login-progress-spinner{animation:none;border-top-color:var(--stiki-teal)}
+}
