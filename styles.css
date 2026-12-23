@@ -610,3 +610,45 @@ body::-webkit-scrollbar,
 @media(max-width:680px){
  .sidebar{background:#101416!important}
 }
+
+
+/* STIKI monochrome brand treatment — match the black-and-white logo */
+#dashboard-view .app-shell > aside.sidebar,
+#dashboard-view aside#sidebar.sidebar{
+ background:#050505!important;
+ color:#f7f7f7!important;
+ border-right:1px solid #242424!important;
+}
+#dashboard-view .sidebar .sidebar-brand,
+#dashboard-view .sidebar .sidebar-brand span,
+#dashboard-view .sidebar .sidebar-brand b{
+ color:#fff!important;
+}
+#dashboard-view .sidebar .brand-mark{
+ background:transparent!important;
+ filter:none!important;
+}
+#dashboard-view .sidebar .workspace-switch{
+ background:#171717!important;
+ border:1px solid #303030!important;
+ color:#fff!important;
+}
+#dashboard-view .sidebar .workspace-switch strong{color:#fff!important}
+#dashboard-view .sidebar .workspace-switch small,
+#dashboard-view .sidebar .switch-chevron{color:#aaa!important}
+#dashboard-view .sidebar .nav-label{color:#969696!important}
+#dashboard-view .sidebar .nav-link{color:#d0d0d0!important}
+#dashboard-view .sidebar .nav-icon{color:#aaa!important}
+#dashboard-view .sidebar .nav-link:hover{background:#202020!important;color:#fff!important}
+#dashboard-view .sidebar .nav-link.active{
+ background:#f0f0f0!important;
+ color:#080808!important;
+ box-shadow:none!important;
+}
+#dashboard-view .sidebar .nav-link.active .nav-icon{color:#111!important}
+#dashboard-view .sidebar .sidebar-bottom{border-top:1px solid #303030!important}
+#dashboard-view .sidebar .profile-avatar{background:#eee!important;color:#080808!important}
+#dashboard-view .sidebar .user-copy strong{color:#fff!important}
+#dashboard-view .sidebar .user-copy small,
+#dashboard-view .sidebar .sign-out-button{color:#bdbdbd!important}
+#dashboard-view .sidebar .sign-out-button:hover{background:#202020!important;color:#fff!important}
