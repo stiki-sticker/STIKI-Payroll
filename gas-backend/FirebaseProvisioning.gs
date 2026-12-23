@@ -178,7 +178,7 @@ function getEmployeeForProvisioning_(employeeId) {
  * Run this once manually from the Apps Script editor to grant the mail
  * permission required for branded employee invitations.
  */
-function authorizeEmployeeInvitationEmail_() {
+function authorizeEmployeeInvitationEmail() {
   const remainingQuota = MailApp.getRemainingDailyQuota();
   Logger.log("Employee invitation email authorization is ready. Remaining recipient quota: " + remainingQuota);
   return { ok: true, remainingDailyQuota: remainingQuota };
