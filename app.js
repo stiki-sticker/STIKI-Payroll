@@ -544,20 +544,20 @@ async function renderEmployeesPage() {
     const editButton = event.target.closest("[data-employee-edit]");
     if (!editButton) return;
     const employeeId = editButton.dataset.employeeEdit;
+    editButton.disabled = true;
     try {
       const result = await callPayrollApi({action:"getEmployeeForEdit",sessionToken:session.token,employeeId:employeeId});
       const employee = result.employee;
       if (!employee) throw new Error("Employee editing is not authorized.");
-      const editorId = "employee-edit-panel";
-      let panel = $(editorId);
-      if (!panel) {
-        panel = document.createElement("section");
-        panel.id = editorId;
-        panel.className = "content-card";
-        list.parentNode.insertBefore(panel, list);
-      }
-      panel.innerHTML = '<h3>Edit employee · ' + escapeHtml(employee.employeeId) + '</h3>' +
-        '<form id="employee-edit-form"><div class="detail-grid">' +
+
+      const modal = document.createElement("div");
+      modal.className = "employee-modal-backdrop";
+      modal.id = "employee-edit-modal";
+      modal.innerHTML = '<section class="employee-modal employee-edit-modal" role="dialog" aria-modal="true" aria-labelledby="employee-edit-title" tabindex="-1">' +
+        '<header class="employee-modal-header"><div><p class="eyebrow">EMPLOYEE MANAGEMENT</p><h2 id="employee-edit-title">Edit employee · ' +
+        escapeHtml(employee.employeeId) + '</h2><p>Update employee information and employment details</p></div>' +
+        '<button class="employee-modal-close" type="button" aria-label="Close employee editor">×</button></header>' +
+        '<div class="employee-modal-body"><form id="employee-edit-form"><div class="employee-edit-grid">' +
         '<div><label>First name *</label><input name="firstName" required maxlength="100"></div>' +
         '<div><label>Middle name</label><input name="middleName" maxlength="100"></div>' +
         '<div><label>Last name *</label><input name="lastName" required maxlength="100"></div>' +
@@ -569,37 +569,87 @@ async function renderEmployeesPage() {
         '<div><label>Hire date *</label><input name="hireDate" type="date" required></div>' +
         '<div><label>Basic salary</label><input name="basicSalary" type="number" min="0" step="0.01"></div>' +
         '<div><label>Status *</label><select name="status"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></div>' +
-        '</div><p id="employee-edit-message" class="auth-message" role="status" hidden></p>' +
-        '<button class="primary-button" type="submit">Save changes</button> <button class="secondary-button" id="cancel-employee-edit" type="button">Cancel</button></form>';
-      const editForm = $("employee-edit-form");
+        '</div><p id="employee-edit-message" class="auth-message" role="status" hidden></p></form></div>' +
+        '<footer class="employee-modal-footer employee-edit-footer"><button class="secondary-button employee-edit-cancel" type="button">Cancel</button>' +
+        '<button class="primary-button employee-edit-save" type="submit" form="employee-edit-form">Save changes</button></footer></section>';
+      document.body.appendChild(modal);
+      const previousOverflow = document.body.style.overflow;
+      document.body.style.overflow = "hidden";
+      const editForm = modal.querySelector("#employee-edit-form");
       const set = (name,value) => { editForm.elements[name].value = value || ""; };
       set("firstName",employee.firstName); set("middleName",employee.middleName); set("lastName",employee.lastName);
       set("email",employee.email||""); set("mobile",employee.mobile||""); set("hireDate",employee.hireDate);
       set("basicSalary",employee.basicSalary); set("status",employee.status);
-      editForm.elements.departmentId.innerHTML = '<option value="">Select department</option>' + (window.__stikiEmployeeDepartments||[]).map(x=>'<option value="'+escapeHtml(x.departmentId)+'">'+escapeHtml(x.departmentName)+'</option>').join("");
+      editForm.elements.departmentId.innerHTML = '<option value="">Select department</option>' +
+        (window.__stikiEmployeeDepartments||[]).map(x=>'<option value="'+escapeHtml(x.departmentId)+'">'+escapeHtml(x.departmentName)+'</option>').join("");
       editForm.elements.departmentId.value=employee.departmentId;
-      editForm.elements.positionId.innerHTML=positions.filter(x=>x.departmentId===employee.departmentId).map(x=>'<option value="'+escapeHtml(x.positionId)+'">'+escapeHtml(x.positionTitle)+'</option>').join("");
-      editForm.elements.positionId.value=employee.positionId;
-      editForm.elements.employmentType.innerHTML=["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].map(x=>'<option value="'+x+'">'+x.replace(/_/g," ")+'</option>').join("");
-      editForm.elements.employmentType.value=employee.employmentType;
-      editForm.elements.departmentId.addEventListener("change",()=>{
+      const updatePositionOptions = () => {
         const dept=editForm.elements.departmentId.value;
-        editForm.elements.positionId.innerHTML=positions.filter(x=>x.departmentId===dept).map(x=>'<option value="'+escapeHtml(x.positionId)+'">'+escapeHtml(x.positionTitle)+'</option>').join("");
+        editForm.elements.positionId.innerHTML=positions.filter(x=>x.departmentId===dept)
+          .map(x=>'<option value="'+escapeHtml(x.positionId)+'">'+escapeHtml(x.positionTitle)+'</option>').join("");
+      };
+      updatePositionOptions();
+      editForm.elements.positionId.value=employee.positionId;
+      editForm.elements.employmentType.innerHTML=["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"]
+        .map(x=>'<option value="'+x+'">'+x.replace(/_/g," ")+'</option>').join("");
+      editForm.elements.employmentType.value=employee.employmentType;
+      editForm.elements.departmentId.addEventListener("change",updatePositionOptions);
+
+      let closing = false;
+      const closeEditModal = () => {
+        if (closing) return;
+        closing = true;
+        modal.classList.remove("is-open");
+        modal.classList.add("is-closing");
+        document.removeEventListener("keydown",onEditModalKey);
+        window.setTimeout(() => {
+          modal.remove();
+          document.body.style.overflow = previousOverflow;
+          if (editButton.isConnected) editButton.focus();
+        },210);
+      };
+      const onEditModalKey = keyEvent => {
+        if(keyEvent.key==="Escape"){keyEvent.preventDefault();closeEditModal();}
+        if(keyEvent.key==="Tab"){
+          const controls=modal.querySelectorAll("button:not([disabled]),input:not([disabled]),select:not([disabled])");
+          if(!controls.length)return;
+          const first=controls[0],last=controls[controls.length-1];
+          if(keyEvent.shiftKey&&document.activeElement===first){keyEvent.preventDefault();last.focus();}
+          else if(!keyEvent.shiftKey&&document.activeElement===last){keyEvent.preventDefault();first.focus();}
+        }
+      };
+      modal.addEventListener("click",modalEvent=>{
+        if(modalEvent.target===modal||modalEvent.target.closest(".employee-modal-close,.employee-edit-cancel"))closeEditModal();
       });
-      $("cancel-employee-edit").addEventListener("click",()=>panel.remove());
+      document.addEventListener("keydown",onEditModalKey);
+      requestAnimationFrame(()=>{modal.classList.add("is-open");editForm.elements.firstName.focus();});
+
       editForm.addEventListener("submit",async submitEvent=>{
         submitEvent.preventDefault();
-        const save=editForm.querySelector('button[type="submit"]'); save.disabled=true;
+        const save=modal.querySelector(".employee-edit-save");
+        save.disabled=true;
+        save.textContent="Saving…";
         const payload=Object.fromEntries(new FormData(editForm).entries());
-        try {
+        try{
           await callPayrollApi({action:"updateEmployee",sessionToken:session.token,employeeId:employee.employeeId,employee:payload});
-          panel.remove(); employeeRecords = null; await loadEmployees();
-        } catch(err) {
-          const note=$("employee-edit-message"); note.textContent=err.message||"Could not save employee changes."; note.className="auth-message error"; note.hidden=false; save.disabled=false;
+          closeEditModal();
+          employeeRecords=null;
+          await loadEmployees();
+        }catch(err){
+          const note=modal.querySelector("#employee-edit-message");
+          note.textContent=err.message||"Could not save employee changes.";
+          note.className="auth-message error";
+          note.hidden=false;
+          save.disabled=false;
+          save.textContent="Save changes";
         }
       });
-      panel.scrollIntoView({behavior:"smooth",block:"start"});
-    } catch (error) { alert(error.message || "Could not open employee editor."); }
+    } catch (error) {
+      alert(error.message || "Could not open employee editor.");
+    } finally {
+      editButton.disabled = false;
+    }
+    return;
   });
 
   departmentSelect.addEventListener("change", updatePositions);
