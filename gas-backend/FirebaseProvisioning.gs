@@ -175,6 +175,16 @@ function getEmployeeForProvisioning_(employeeId) {
 
 
 /**
+ * Run this once manually from the Apps Script editor to grant the mail
+ * permission required for branded employee invitations.
+ */
+function authorizeEmployeeInvitationEmail_() {
+  const remainingQuota = MailApp.getRemainingDailyQuota();
+  Logger.log("Employee invitation email authorization is ready. Remaining recipient quota: " + remainingQuota);
+  return { ok: true, remainingDailyQuota: remainingQuota };
+}
+
+/**
  * Reads the current employee profile and resolves its department and position
  * names for the onboarding invitation. No employee details are supplied by
  * the browser for this email.
