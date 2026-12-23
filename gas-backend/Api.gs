@@ -116,6 +116,17 @@ function dispatchApiAction_(action, body) {
     return logoutUser_(body.sessionToken);
   }
 
+  // Attendance events and employee attendance history.
+  const attendanceActions = [
+    "recordAttendanceEvent",
+    "getAttendanceStatus",
+    "listAttendanceEvents"
+  ];
+
+  if (attendanceActions.includes(action)) {
+    return handleAttendanceApiAction_(action, body);
+  }
+
   // Employee directory and employee onboarding.
   const employeeActions = [
     "listEmployees",
