@@ -1,3 +1,4 @@
+// STIKI Payroll - Cloudflare production deployment
 /**
  * STIKI Payroll - Cloudflare API Gateway
  *
