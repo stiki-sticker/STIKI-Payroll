@@ -397,6 +397,58 @@ export default {
       }, 200);
     }
 
+    // TEMPORARY, READ-ONLY federated credential diagnostic.
+    // Looks up one deliberately nonexistent UID and returns no account data.
+    // Remove this route after the authorization test is complete.
+    if (action === "testFirebaseAdmin") {
+      if (!env.STIKI_FIREBASE_ADMIN ||
+          typeof env.STIKI_FIREBASE_ADMIN.fetch !== "function") {
+        return respond({
+          ok: false,
+          authorized: false,
+          error: "Firebase administration binding is unavailable."
+        }, 503);
+      }
+
+      try {
+        const probeResponse = await env.STIKI_FIREBASE_ADMIN.fetch(
+          "https://identitytoolkit.googleapis.com/v1/accounts:lookup",
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              targetProjectId: FIREBASE_PROJECT_ID,
+              localId: ["__stiki_federation_probe_nonexistent__"]
+            })
+          }
+        );
+
+        if (!probeResponse.ok) {
+          return respond({
+            ok: false,
+            authorized: false,
+            googleStatus: probeResponse.status,
+            error: "Google received the request but did not authorize the read-only account lookup."
+          }, 502);
+        }
+
+        const probeData = await probeResponse.json();
+        return respond({
+          ok: true,
+          authorized: true,
+          googleStatus: probeResponse.status,
+          probeMatchedNoAccounts: !Array.isArray(probeData.users) || probeData.users.length === 0,
+          message: "Federated authentication and read-only Identity Toolkit access succeeded."
+        }, 200);
+      } catch (error) {
+        return respond({
+          ok: false,
+          authorized: false,
+          error: "Federated credential exchange or Google API request failed."
+        }, 502);
+      }
+    }
+
     // The permanent-deletion route is deliberately not included in the
     // ordinary action allowlist and never returns the Firebase UID to the PWA.
     if (action === "permanentlyDeleteEmployee") {
