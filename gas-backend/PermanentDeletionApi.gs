@@ -136,7 +136,7 @@ function finalizePermanentEmployeeDeletion_(body) {
     requireColumns_(employeeMap, [
       "Employee_ID", "First_Name", "Middle_Name", "Last_Name", "Email",
       "Mobile", "Department_ID", "Position_ID", "Employment_Type",
-      "Hire_Date", "Basic_Salary", "Status", "Updated_At"
+      "Hire_Date", "Basic_Salary", "Status", "Updated_At", "Permanently_Deleted_At"
     ]);
 
     const userSheet = getUsersSheet_();
@@ -195,6 +195,7 @@ function finalizePermanentEmployeeDeletion_(body) {
     });
     employeeSheet.getRange(employeeRowNumber, employeeMap.Status + 1).setValue("ARCHIVED");
     employeeSheet.getRange(employeeRowNumber, employeeMap.Updated_At + 1).setValue(now);
+    employeeSheet.getRange(employeeRowNumber, employeeMap.Permanently_Deleted_At + 1).setValue(now);
 
     // Retain User_ID and Employee_ID as non-personal tombstone identifiers.
     [
