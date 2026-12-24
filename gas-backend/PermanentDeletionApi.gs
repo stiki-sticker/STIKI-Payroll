@@ -203,17 +203,20 @@ function finalizePermanentEmployeeDeletion_(body) {
       redactEmailFromAuditLogs_(emailToRedact);
     }
 
-    writeAuditLog_(
-      actor.userId,
-      APP_CONFIG.ROLES.DEVELOPER,
-      "PERMANENTLY_DELETE_EMPLOYEE",
-      "EMPLOYEE",
-      employeeId,
-      { linkedUserId: userId, firebaseIdentityDeleted: true, personalFieldsCleared: true }
-    );
   } finally {
     lock.releaseLock();
   }
+
+  // Audit logging acquires its own script lock, so it must run after the
+  // data-mutation lock has been released.
+  writeAuditLog_(
+    actor.userId,
+    APP_CONFIG.ROLES.DEVELOPER,
+    "PERMANENTLY_DELETE_EMPLOYEE",
+    "EMPLOYEE",
+    employeeId,
+    { linkedUserId: userId, firebaseIdentityDeleted: true, personalFieldsCleared: true }
+  );
 
   return {
     ok: true,
