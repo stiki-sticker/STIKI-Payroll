@@ -441,6 +441,12 @@ export default {
           message: "Federated authentication and read-only Identity Toolkit access succeeded."
         }, 200);
       } catch (error) {
+        // Log only the exception class and message; never log request credentials.
+        console.error(
+          "STIKI Firebase admin diagnostic failed:",
+          error && error.name ? error.name : "Error",
+          error && error.message ? String(error.message).slice(0, 300) : "No message"
+        );
         return respond({
           ok: false,
           authorized: false,
