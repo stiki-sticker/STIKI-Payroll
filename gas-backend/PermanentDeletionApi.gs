@@ -29,7 +29,8 @@ function preparePermanentEmployeeDeletion_(body) {
     const employeeSheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
     const employeeMap = getHeaderMap_(employeeSheet);
     requireColumns_(employeeMap, [
-      "Employee_ID", "Email", "Status", "First_Name", "Last_Name"
+      "Employee_ID", "Email", "Status", "First_Name", "Last_Name",
+      "Permanently_Deleted_At"
     ]);
 
     const employeeValues = employeeSheet.getDataRange().getValues();
