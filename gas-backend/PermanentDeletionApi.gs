@@ -218,20 +218,16 @@ function finalizePermanentEmployeeDeletion_(body) {
       redactEmailFromAuditLogs_(emailToRedact);
     }
 
+    // We already hold the script lock. Append directly rather than calling
+    // writeAuditLog_(), which would attempt to acquire the same lock again.
+    appendPermanentDeletionAuditUnlocked_(
+      actor.userId,
+      employeeId,
+      userId
+    );
   } finally {
     lock.releaseLock();
   }
-
-  // Audit logging acquires its own script lock, so it must run after the
-  // data-mutation lock has been released.
-  writeAuditLog_(
-    actor.userId,
-    APP_CONFIG.ROLES.DEVELOPER,
-    "PERMANENTLY_DELETE_EMPLOYEE",
-    "EMPLOYEE",
-    employeeId,
-    { linkedUserId: userId, firebaseIdentityDeleted: true, personalFieldsCleared: true }
-  );
 
   return {
     ok: true,
@@ -284,4 +280,28 @@ function hasPermanentDeletionAudit_(employeeId) {
     }
   }
   return false;
+}
+
+
+function appendPermanentDeletionAuditUnlocked_(actorUserId, employeeId, userId) {
+  const sheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, [
+    "Log_ID", "Timestamp", "Actor_User_ID", "Actor_Role",
+    "Action", "Entity_Type", "Entity_ID", "Details"
+  ]);
+  const row = new Array(sheet.getLastColumn()).fill("");
+  row[map.Log_ID] = Utilities.getUuid();
+  row[map.Timestamp] = new Date();
+  row[map.Actor_User_ID] = actorUserId || "SYSTEM";
+  row[map.Actor_Role] = APP_CONFIG.ROLES.DEVELOPER;
+  row[map.Action] = "PERMANENTLY_DELETE_EMPLOYEE";
+  row[map.Entity_Type] = "EMPLOYEE";
+  row[map.Entity_ID] = employeeId;
+  row[map.Details] = JSON.stringify({
+    linkedUserId: userId,
+    firebaseIdentityDeleted: true,
+    personalFieldsCleared: true
+  });
+  sheet.appendRow(row);
 }
