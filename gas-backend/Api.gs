@@ -218,6 +218,15 @@ function doPost(e) {
 
     const action = String(body.action || "").trim();
 
+    // These two internal actions are accepted only through the verified
+    // Cloudflare bridge. They are deliberately not exposed by dispatchApiAction_.
+    if (action === "preparePermanentEmployeeDeletion") {
+      return jsonResponse_(preparePermanentEmployeeDeletion_(body));
+    }
+    if (action === "finalizePermanentEmployeeDeletion") {
+      return jsonResponse_(finalizePermanentEmployeeDeletion_(body));
+    }
+
     return jsonResponse_(
       dispatchApiAction_(action, body)
     );
