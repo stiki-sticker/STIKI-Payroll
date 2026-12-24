@@ -1,4 +1,3 @@
-
 /**
  * STIKI Payroll - Database Management
  * Safely creates sheets and adds missing headers.
@@ -8,6 +7,12 @@
 function setupDatabase() {
   // Use the exact database ID already checked by checkDatabaseSetup().
   const ss = getDatabase_();
+
+  if (!ss) {
+    throw new Error(
+      "Bind this Apps Script project to the STIKI Payroll spreadsheet first."
+    );
+  }
 
   const results = [];
 
@@ -82,6 +87,9 @@ function setupDatabase() {
 }
 
 
+/**
+ * Returns the configured payroll spreadsheet.
+ */
 function getDatabase_() {
   const id = PropertiesService.getScriptProperties()
     .getProperty("DATABASE_SPREADSHEET_ID");
@@ -110,6 +118,10 @@ function getSheet_(sheetName) {
   return sheet;
 }
 
+
+/**
+ * Read-only database structure diagnostic.
+ */
 function checkDatabaseSetup() {
   const ss = getDatabase_();
   const results = [];
