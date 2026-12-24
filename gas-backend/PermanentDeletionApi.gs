@@ -76,6 +76,21 @@ function preparePermanentEmployeeDeletion_(body) {
     const accountEmail = String(userRow[userMap.Email] || "").trim().toLowerCase();
     const googleEmail = String(userRow[userMap.Google_Email] || "").trim().toLowerCase();
     const employeeEmail = String(employeeRow[employeeMap.Email] || "").trim().toLowerCase();
+
+    // Idempotent success if a prior request completed all Sheet cleanup but
+    // the Worker response was lost before reaching the browser.
+    if (!firebaseUid && !accountEmail && !googleEmail && !employeeEmail &&
+        employeeStatus === "ARCHIVED" &&
+        hasPermanentDeletionAudit_(employeeId)) {
+      return {
+        ok: true,
+        alreadyFinalized: true,
+        employeeId: employeeId,
+        userId: String(userRow[userMap.User_ID] || "").trim(),
+        status: "ARCHIVED"
+      };
+    }
+
     if (!firebaseUid || !accountEmail || !googleEmail || !employeeEmail) {
       throw new Error("The employee's Firebase identity mapping is incomplete. No deletion was performed.");
     }
@@ -252,4 +267,21 @@ function redactEmailFromAuditLogs_(email) {
     }
   }
   if (changed) range.setValues(values);
+}
+
+
+function hasPermanentDeletionAudit_(employeeId) {
+  const target = normalizeEmployeeId_(employeeId);
+  const sheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Action", "Entity_Type", "Entity_ID"]);
+  const values = sheet.getDataRange().getValues();
+  for (let i = 1; i < values.length; i++) {
+    if (String(values[i][map.Action] || "").trim() === "PERMANENTLY_DELETE_EMPLOYEE" &&
+        String(values[i][map.Entity_Type] || "").trim().toUpperCase() === "EMPLOYEE" &&
+        normalizeEmployeeId_(values[i][map.Entity_ID]) === target) {
+      return true;
+    }
+  }
+  return false;
 }
