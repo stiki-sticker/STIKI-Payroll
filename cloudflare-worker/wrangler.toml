@@ -1,0 +1,13 @@
+name = "stiki-payroll-random"
+main = "worker.js"
+compatibility_date = "2026-12-24"
+account_id = "be276c21807bf20a620b5b7bcf4ea27a"
+workers_dev = true
+keep_vars = true
+
+[[federated_credentials]]
+binding = "STIKI_FIREBASE_ADMIN"
+provider = "gcp"
+workload_identity_provider = "projects/197531215275/locations/global/workloadIdentityPools/workers/providers/cloudflare-workers"
+service_account = "stiki-payroll-deletion@stiki-payroll-account-deletion.iam.gserviceaccount.com"
+scopes = ["https://www.googleapis.com/auth/identitytoolkit"]
