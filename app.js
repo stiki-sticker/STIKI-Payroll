@@ -333,12 +333,12 @@ async function renderEmployeesPage() {
           .filter(Boolean).join(" ").toLocaleLowerCase();
         return matchesStatus && (!query || searchable.includes(query));
       });
-      const counts = {ALL:employees.length,ACTIVE:0,INACTIVE:0,ARCHIVED:0};
+      const counts = {ALL:employees.length,ACTIVE:0,INACTIVE:0,ARCHIVED:0,PERMANENTLY_DELETED:0};
       employees.forEach(employee => { const status=String(employee.status||"").toUpperCase(); if (Object.prototype.hasOwnProperty.call(counts,status)) counts[status]++; });
       const filterBar = '<div class="employee-filter-bar" role="group" aria-label="Filter employees">' +
-        ['ALL','ACTIVE','INACTIVE','ARCHIVED'].map(status => '<button type="button" class="employee-filter-tab' +
+        ['ALL','ACTIVE','INACTIVE','ARCHIVED','PERMANENTLY_DELETED'].map(status => '<button type="button" class="employee-filter-tab' +
           (employeeFilter===status?' active':'') + '" aria-pressed="'+(employeeFilter===status?'true':'false')+'" data-employee-filter="'+status+'">' +
-          '<span>'+(status==='ALL'?'All records':status.charAt(0)+status.slice(1).toLowerCase())+'</span><span class="employee-filter-count">'+counts[status]+'</span></button>').join('') + '</div>';
+          '<span>'+(status==='ALL'?'All records':status==='PERMANENTLY_DELETED'?'Permanently deleted':status.charAt(0)+status.slice(1).toLowerCase())+'</span><span class="employee-filter-count">'+counts[status]+'</span></button>').join('') + '</div>';
       const searchBox = '<div class="employee-directory-tools"><label for="employee-directory-search">Search employees</label>' +
         '<input id="employee-directory-search" type="search" value="' + escapeHtml(employeeSearch) +
         '" placeholder="Search ID, name, department or position" autocomplete="off"></div>';
@@ -361,7 +361,7 @@ async function renderEmployeesPage() {
             '<span class="employee-hidden-actions" hidden><button type="button" data-employee-history="'+id+'">History</button></span>';
           if (canManage) {
             actions += '<span class="employee-hidden-actions" hidden>' +
-              '<button type="button" data-employee-edit="'+id+'">Edit</button>' +
+              (status!=='PERMANENTLY_DELETED' ? '<button type="button" data-employee-edit="'+id+'">Edit</button>' : '') +
               (status==='ACTIVE' ? '<button type="button" data-employee-lifecycle="DEACTIVATE" data-employee-id="'+id+'">Deactivate</button>' : '') +
               (status==='INACTIVE' ? '<button type="button" data-employee-lifecycle="REACTIVATE" data-employee-id="'+id+'">Reactivate</button><button type="button" data-employee-lifecycle="ARCHIVE" data-employee-id="'+id+'">Archive</button>' : '') +
               (status==='ARCHIVED' ? '<button type="button" data-employee-lifecycle="RESTORE" data-employee-id="'+id+'">Restore</button>' : '') +
@@ -505,7 +505,7 @@ async function renderEmployeesPage() {
         modal.className = "employee-modal-backdrop employee-profile-backdrop";
         modal.id = "employee-profile-modal";
         const renderProfileActions = status => '<section class="employee-profile-action-section"><div class="employee-profile-section-heading"><div><h3>Profile actions</h3><p>Manage this employee record</p></div></div><div class="employee-profile-actions">' +
-          (canManageProfile ? '<button class="employee-action-card employee-action-primary" type="button" data-profile-action="edit"><span class="employee-action-icon">✎</span><span><strong>Edit profile</strong><small>Update employee information</small></span></button>' : '') +
+          (canManageProfile && status !== "PERMANENTLY_DELETED" ? '<button class="employee-action-card employee-action-primary" type="button" data-profile-action="edit"><span class="employee-action-icon">✎</span><span><strong>Edit profile</strong><small>Update employee information</small></span></button>' : '') +
           '<button class="employee-action-card" type="button" data-profile-action="history"><span class="employee-action-icon">◷</span><span><strong>View history</strong><small>Review recorded activity</small></span></button>' +
           (canManageProfile && status === "ACTIVE" ? '<button class="employee-action-card" type="button" data-profile-action="DEACTIVATE"><span class="employee-action-icon">⊖</span><span><strong>Deactivate</strong><small>Disable employee access</small></span></button>' : '') +
           (canManageProfile && status === "INACTIVE" ? '<button class="employee-action-card" type="button" data-profile-action="REACTIVATE"><span class="employee-action-icon">✓</span><span><strong>Reactivate</strong><small>Restore employee access</small></span></button><button class="employee-action-card employee-action-archive" type="button" data-profile-action="ARCHIVE"><span class="employee-action-icon">▣</span><span><strong>Archive employee</strong><small>Move this record to archived</small></span></button>' : '') +
