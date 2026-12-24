@@ -157,8 +157,25 @@ async function permanentlyDeleteEmployee_(body, env) {
     };
   }
 
-  const firebaseUid = String(prepared.firebaseUid || "").trim();
   const userId = String(prepared.userId || "").trim();
+  if (prepared.alreadyFinalized === true &&
+      String(prepared.employeeId || "").trim().toUpperCase() === employeeId &&
+      userId) {
+    return {
+      status: 200,
+      data: {
+        ok: true,
+        employeeId: employeeId,
+        userId: userId,
+        status: "ARCHIVED",
+        firebaseIdentityDeleted: true,
+        personalDataCleared: true,
+        message: "This employee's Firebase identity and personal profile data were already permanently deleted."
+      }
+    };
+  }
+
+  const firebaseUid = String(prepared.firebaseUid || "").trim();
   if (!firebaseUid || !userId ||
       String(prepared.employeeId || "").trim().toUpperCase() !== employeeId) {
     return {
