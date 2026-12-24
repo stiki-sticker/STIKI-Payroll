@@ -54,8 +54,10 @@ async function callPayrollApi(payload) {
     headers: { "Content-Type": "text/plain;charset=utf-8" },
     body: JSON.stringify(payload), cache: "no-store"
   });
-  if (!response.ok) throw new Error("Payroll service returned HTTP " + response.status);
   const result = await response.json();
+  if (!response.ok) {
+    throw new Error(result?.error || "Payroll service returned HTTP " + response.status);
+  }
   if (!result?.ok) {
     const error = new Error(result?.error || "Payroll authorization failed.");
     error.apiError = true;
