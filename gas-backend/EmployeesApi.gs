@@ -317,7 +317,7 @@ function listEmployees_() {
 
   requireColumns_(employeeMap, [
     "Employee_ID", "First_Name", "Middle_Name", "Last_Name",
-    "Department_ID", "Position_ID", "Employment_Type", "Hire_Date", "Status"
+    "Department_ID", "Position_ID", "Employment_Type", "Hire_Date", "Status", "Permanently_Deleted_At"
   ]);
   requireColumns_(departmentMap, ["Department_ID", "Department_Name"]);
   requireColumns_(positionMap, ["Position_ID", "Position_Title"]);
@@ -353,7 +353,7 @@ function listEmployees_() {
       positionTitle: positions[positionId] || "",
       employmentType: employeeDirectoryText_(row[employeeMap.Employment_Type]),
       hireDate: employeeDirectoryDate_(row[employeeMap.Hire_Date]),
-      status: normalizeStatus_(row[employeeMap.Status])
+      status: row[employeeMap.Permanently_Deleted_At] ? "PERMANENTLY_DELETED" : normalizeStatus_(row[employeeMap.Status])
     });
   }
 
@@ -419,7 +419,7 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
 
   const employeeSheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const employeeMap = getHeaderMap_(employeeSheet);
-  requireColumns_(employeeMap, ["Employee_ID", "Status", "Updated_At"]);
+  requireColumns_(employeeMap, ["Employee_ID", "Status", "Updated_At", "Permanently_Deleted_At"]);
 
   const userSheet = getUsersSheet_();
   const userMap = getHeaderMap_(userSheet);
@@ -449,6 +449,9 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
       if (normalizeEmployeeId_(employeeValues[i][employeeMap.Employee_ID]) !== id) continue;
       if (employeeRowNumber) throw new Error("Duplicate Employee_ID detected.");
       employeeRowNumber = i + 1;
+      if (employeeValues[i][employeeMap.Permanently_Deleted_At]) {
+        throw new Error("This employee was permanently deleted and cannot be restored or changed.");
+      }
       previousEmployeeStatus = normalizeStatus_(employeeValues[i][employeeMap.Status]);
     }
     if (!employeeRowNumber) throw new Error("Employee record not found.");
@@ -606,12 +609,15 @@ function getEmployeeForEdit_(employeeId) {
   if (!id) throw new Error("Employee ID is required.");
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const map = getHeaderMap_(sheet);
-  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status"]);
+  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Permanently_Deleted_At"]);
   const values = sheet.getDataRange().getValues();
   let found = null;
   for (let i=1;i<values.length;i++) if (normalizeEmployeeId_(values[i][map.Employee_ID])===id) {
     if (found) throw new Error("Duplicate Employee_ID detected.");
     const row=values[i];
+    if (row[map.Permanently_Deleted_At]) {
+      throw new Error("This employee was permanently deleted and cannot be edited or restored.");
+    }
     found={employeeId:id,firstName:employeeDirectoryText_(row[map.First_Name]),middleName:employeeDirectoryText_(row[map.Middle_Name]),lastName:employeeDirectoryText_(row[map.Last_Name]),email:employeeDirectoryText_(row[map.Email]),mobile:employeeDirectoryText_(row[map.Mobile]),departmentId:employeeDirectoryText_(row[map.Department_ID]),positionId:employeeDirectoryText_(row[map.Position_ID]),employmentType:employeeDirectoryText_(row[map.Employment_Type]),hireDate:employeeDirectoryDate_(row[map.Hire_Date]),basicSalary:row[map.Basic_Salary] === "" ? "" : row[map.Basic_Salary],status:normalizeStatus_(row[map.Status])};
   }
   if (!found) throw new Error("Employee record not found.");
