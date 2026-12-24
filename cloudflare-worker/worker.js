@@ -424,11 +424,36 @@ export default {
         );
 
         if (!probeResponse.ok) {
+          const googleErrorText = await probeResponse.text();
+          let googleError = {};
+
+          try {
+            googleError = JSON.parse(googleErrorText);
+          } catch (error) {
+            googleError = {};
+          }
+
+          const googleMessage = String(
+            googleError?.error?.message || "No Google error message returned."
+          ).slice(0, 500);
+
+          const googleReason = String(
+            googleError?.error?.status || "UNKNOWN"
+          ).slice(0, 100);
+
+          console.error(
+            "STIKI Firebase lookup rejected:",
+            probeResponse.status,
+            googleReason,
+            googleMessage
+          );
+
           return respond({
             ok: false,
             authorized: false,
             googleStatus: probeResponse.status,
-            error: "Google received the request but did not authorize the read-only account lookup."
+            googleReason,
+            googleMessage
           }, 502);
         }
 
