@@ -64,6 +64,7 @@ function createFirebaseLinkedUserAccount_(actor, data) {
   const currentActor = assertActor_(actor);
   assertCanManageRole_(currentActor.role, role);
 
+  assertEmployeeNotPermanentlyDeleted_(employeeId);
   const employee = getEmployeeForProvisioning_(employeeId);
   const usersSheet = getUsersSheet_();
   const usersMap = getHeaderMap_(usersSheet);
@@ -102,6 +103,7 @@ function createFirebaseLinkedUserAccount_(actor, data) {
         throw new Error("An STIKI account already exists for this employee.");
       }
 
+      assertEmployeeNotPermanentlyDeleted_(employeeId);
       const latestEmployee = getEmployeeForProvisioning_(employeeId);
       if (latestEmployee.email !== employee.email) {
         throw new Error("The employee email changed during provisioning. Please retry.");
@@ -201,6 +203,7 @@ function sendFirebaseAccountPasswordReset_(actor, targetUserId) {
     target = getUserById_(targetUserId);
 
     if (!target) throw new Error("Target account not found.");
+    if (target.employeeId) assertEmployeeNotPermanentlyDeleted_(target.employeeId);
 
     if (
       target.role === APP_CONFIG.ROLES.DEVELOPER &&
