@@ -497,6 +497,7 @@ async function renderEmployeesPage() {
         const previousOverflow = document.body.style.overflow;
         const previousFocus = viewButton;
         const canManageProfile = window.__stikiCanEditEmployees === true;
+        const isDeveloper = roleOf(activeUser) === "DEVELOPER";
         let employeeStatus = String(employee.status || "").toUpperCase();
         const modal = document.createElement("div");
         modal.className = "employee-modal-backdrop employee-profile-backdrop";
@@ -507,6 +508,7 @@ async function renderEmployeesPage() {
           (canManageProfile && status === "ACTIVE" ? '<button class="employee-action-card" type="button" data-profile-action="DEACTIVATE"><span class="employee-action-icon">⊖</span><span><strong>Deactivate</strong><small>Disable employee access</small></span></button>' : '') +
           (canManageProfile && status === "INACTIVE" ? '<button class="employee-action-card" type="button" data-profile-action="REACTIVATE"><span class="employee-action-icon">✓</span><span><strong>Reactivate</strong><small>Restore employee access</small></span></button><button class="employee-action-card employee-action-archive" type="button" data-profile-action="ARCHIVE"><span class="employee-action-icon">▣</span><span><strong>Archive employee</strong><small>Move this record to archived</small></span></button>' : '') +
           (canManageProfile && status === "ARCHIVED" ? '<button class="employee-action-card" type="button" data-profile-action="RESTORE"><span class="employee-action-icon">↶</span><span><strong>Restore employee</strong><small>Return to inactive records</small></span></button>' : '') +
+          (isDeveloper && (status === "INACTIVE" || status === "ARCHIVED") ? '<button class="employee-action-card employee-action-archive" type="button" data-profile-action="PERMANENT_DELETE"><span class="employee-action-icon">⌫</span><span><strong>Permanently delete</strong><small>Delete Firebase account and clear personal data</small></span></button>' : '') +
           '</div></section>';
         const profileActions = renderProfileActions(employeeStatus);
         const profileInitials = initials(employee.fullName || employee.employeeId || "E");
@@ -556,6 +558,42 @@ async function renderEmployeesPage() {
           const actionButton = modalEvent.target.closest("[data-profile-action]");
           if (!actionButton) return;
           const action = actionButton.dataset.profileAction;
+          if (action === "PERMANENT_DELETE") {
+            if (!isDeveloper || !["INACTIVE", "ARCHIVED"].includes(employeeStatus)) {
+              alert("Only the System Developer can permanently delete an inactive or archived employee.");
+              return;
+            }
+            const warning = "This is irreversible. It will delete the employee's Firebase sign-in identity, clear their personal employee details and credentials, and retain their Employee ID plus historical payroll, attendance and audit references. Continue?";
+            if (!confirm(warning)) return;
+            const expectedConfirmation = "DELETE " + employeeId;
+            const typedConfirmation = window.prompt(
+              "Final confirmation: type exactly " + expectedConfirmation + " to permanently delete this employee."
+            );
+            if (typedConfirmation !== expectedConfirmation) {
+              if (typedConfirmation !== null) alert("The confirmation did not match. Nothing was deleted.");
+              return;
+            }
+            actionButton.disabled = true;
+            actionButton.querySelector("strong").textContent = "Deleting…";
+            try {
+              await callPayrollApi({
+                action: "permanentlyDeleteEmployee",
+                sessionToken: session.token,
+                employeeId: employeeId,
+                confirmation: typedConfirmation
+              });
+              employeeRecords = null;
+              await loadEmployees();
+              closeModal();
+              alert("Permanent deletion completed. The Firebase identity is deleted and the employee's personal details have been cleared. Historical payroll and attendance references remain.");
+            } catch (deletionError) {
+              alert(deletionError.message || "Permanent deletion could not be completed. If Firebase deletion already succeeded, retry the same action to finish the STIKI cleanup.");
+              actionButton.disabled = false;
+              const title = actionButton.querySelector("strong");
+              if (title) title.textContent = "Permanently delete";
+            }
+            return;
+          }
           if (action === "history") {
             const historyTrigger = list.querySelector('[data-employee-history="' + CSS.escape(employeeId) + '"]');
             if (historyTrigger) historyTrigger.click();
