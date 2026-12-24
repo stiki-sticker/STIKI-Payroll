@@ -54,6 +54,31 @@ function normalizeStatus_(status) {
 }
 
 /**
+ * Blocks account operations for employee records permanently deleted from STIKI.
+ * The marker is retained on the employee tombstone after personal fields are cleared.
+ */
+function assertEmployeeNotPermanentlyDeleted_(employeeId) {
+  const target = normalizeEmployeeId_(employeeId);
+  if (!target) return;
+
+  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Employee_ID", "Permanently_Deleted_At"]);
+
+  const values = sheet.getDataRange().getValues();
+  let found = false;
+  for (let i = 1; i < values.length; i++) {
+    if (normalizeEmployeeId_(values[i][map.Employee_ID]) !== target) continue;
+    if (found) throw new Error("Duplicate employee records detected.");
+    found = true;
+    if (values[i][map.Permanently_Deleted_At]) {
+      throw new Error("This employee was permanently deleted. Account actions are disabled.");
+    }
+  }
+  if (!found) throw new Error("The linked employee record was not found.");
+}
+
+/**
  * Finds exactly one account for an Employee_ID.
  * Duplicate records are treated as a data-integrity failure.
  */
@@ -353,6 +378,7 @@ function resetUserPassword_(actor, targetUserId, temporaryPassword) {
     target = getUserById_(targetUserId);
 
     if (!target) throw new Error("Target account not found.");
+    if (target.employeeId) assertEmployeeNotPermanentlyDeleted_(target.employeeId);
 
     if (
       target.role === APP_CONFIG.ROLES.DEVELOPER &&
@@ -439,6 +465,7 @@ function setUserStatus_(actor, targetUserId, newStatus) {
     target = getUserById_(targetUserId);
 
     if (!target) throw new Error("Target account not found.");
+    if (target.employeeId) assertEmployeeNotPermanentlyDeleted_(target.employeeId);
 
     if (
       target.role === APP_CONFIG.ROLES.DEVELOPER &&
