@@ -575,7 +575,7 @@ function updateEmployee_(actor, employeeId, data) {
 
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const map = getHeaderMap_(sheet);
-  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Updated_At"]);
+  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Updated_At","Permanently_Deleted_At"]);
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
   let rowNumber;
   try {
@@ -585,8 +585,14 @@ function updateEmployee_(actor, employeeId, data) {
     let originalEmail = "";
     for (let i=1;i<values.length;i++) {
       const existingId = normalizeEmployeeId_(values[i][map.Employee_ID]);
-      if (existingId === id) originalEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
-      if (existingId === id) { if (rowNumber) throw new Error("Duplicate Employee_ID detected."); rowNumber=i+1; }
+      if (existingId === id) {
+        if (rowNumber) throw new Error("Duplicate Employee_ID detected.");
+        if (values[i][map.Permanently_Deleted_At]) {
+          throw new Error("This employee was permanently deleted and cannot be edited or restored.");
+        }
+        rowNumber = i + 1;
+        originalEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
+      }
       const existingEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
       if (existingId !== id && existingEmail && existingEmail === employee.email) throw new Error("Another employee record already uses this email address.");
     }
