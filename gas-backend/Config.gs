@@ -60,7 +60,7 @@ const SHEET_HEADERS = Object.freeze({
     "Employee_ID", "First_Name", "Middle_Name", "Last_Name",
     "Email", "Mobile", "Department_ID", "Position_ID",
     "Employment_Type", "Hire_Date", "Basic_Salary", "Status",
-    "Created_At", "Updated_At"
+    "Created_At", "Updated_At", "Permanently_Deleted_At"
   ],
 
   Departments: [
