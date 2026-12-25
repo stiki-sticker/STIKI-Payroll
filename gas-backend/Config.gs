@@ -53,7 +53,7 @@ const SHEET_HEADERS = Object.freeze({
     "Created_At", "Created_By", "Password_Hash", "Password_Salt",
     "Must_Change_Password", "Failed_Login_Attempts", "Locked_Until",
     "Last_Login_At", "Updated_At", "Firebase_UID", "Email",
-    "Email_Verified", "Can_Edit_Employees"
+    "Email_Verified", "Can_Edit_Employees", "Account_Generation"
   ],
 
   Employees: [
@@ -156,7 +156,7 @@ const SHEET_HEADERS = Object.freeze({
 
   Sessions: [
     "Session_ID", "Token_Hash", "User_ID",
-    "Created_At", "Expires_At", "Revoked_At"
+    "Created_At", "Expires_At", "Revoked_At", "Account_Generation"
   ],
 
   // Archive metadata only; archived source rows live in a separate spreadsheet.
