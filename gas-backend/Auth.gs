@@ -243,7 +243,8 @@ function validateSession_(token) {
     "Token_Hash",
     "User_ID",
     "Expires_At",
-    "Revoked_At"
+    "Revoked_At",
+    "Account_Generation"
   ];
 
   requireColumns_(map, required);
