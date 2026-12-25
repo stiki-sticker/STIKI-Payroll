@@ -182,11 +182,14 @@ function createSessionUnlocked_(userId) {
     "User_ID",
     "Created_At",
     "Expires_At",
-    "Revoked_At"
+    "Revoked_At",
+    "Account_Generation"
   ];
 
   requireColumns_(map, required);
 
+  const user = getUserById_(userId);
+  if (!user || user.status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE || !user.accountGeneration) throw new Error("Active account generation is required to create a session.");
   const token = generateSessionToken_();
   const now = new Date();
 
@@ -202,6 +205,7 @@ function createSessionUnlocked_(userId) {
   row[map.User_ID] = userId;
   row[map.Created_At] = now;
   row[map.Expires_At] = expiresAt;
+  row[map.Account_Generation] = user.accountGeneration;
 
   sheet.appendRow(row);
 
@@ -280,9 +284,13 @@ function validateSession_(token) {
       return null;
     }
 
-    return row[map.User_ID]
-  ? { userId: String(row[map.User_ID]) }
-  : null;
+    const userId = String(row[map.User_ID] || "").trim();
+    const generation = String(row[map.Account_Generation] || "").trim();
+    if (!userId || !generation) return null;
+    const currentUser = getUserById_(userId);
+    if (!currentUser || currentUser.status !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE ||
+        currentUser.accountGeneration !== generation) return null;
+    return { userId: userId, accountGeneration: generation };
   }
 
   return null;
