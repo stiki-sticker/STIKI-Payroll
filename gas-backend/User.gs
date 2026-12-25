@@ -323,6 +323,7 @@ function createUserAccount_(actor, data) {
     const row = new Array(sheet.getLastColumn()).fill("");
 
     row[map.User_ID] = newUserId;
+    if (map.Account_Generation !== undefined) row[map.Account_Generation] = Utilities.getUuid();
     row[map.Employee_ID] = employeeId;
     row[map.Password_Hash] = passwordData.hash;
     row[map.Password_Salt] = passwordData.salt;
