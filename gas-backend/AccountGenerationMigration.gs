@@ -12,10 +12,12 @@ function migrateAccountGenerations() {
 
   try {
     const users = getUsersSheet_();
+    ensureAccountGenerationColumn_(users);
     const userMap = getHeaderMap_(users);
     requireColumns_(userMap, ["User_ID", "Account_Generation"]);
 
     const sessions = getSheet_(APP_CONFIG.SHEETS.SESSIONS);
+    ensureAccountGenerationColumn_(sessions);
     const sessionMap = getHeaderMap_(sessions);
     requireColumns_(sessionMap, ["User_ID", "Account_Generation"]);
 
@@ -78,4 +80,14 @@ function migrateAccountGenerations() {
   } finally {
     lock.releaseLock();
   }
+}
+
+
+/** Adds only the missing generation header; existing columns are untouched. */
+function ensureAccountGenerationColumn_(sheet) {
+  const map = getHeaderMap_(sheet);
+  if (map.Account_Generation !== undefined) return;
+  const nextColumn = sheet.getLastColumn() + 1;
+  sheet.getRange(1, nextColumn).setValue("Account_Generation");
+  SpreadsheetApp.flush();
 }
