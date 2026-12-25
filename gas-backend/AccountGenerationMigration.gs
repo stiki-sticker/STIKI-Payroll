@@ -1,10 +1,10 @@
 /**
  * STIKI Payroll - Account Generation Migration
  *
- * Run once before deploying the generation-enforced login/session code.
- * Assigns immutable UUID generations to existing Users rows and stamps
- * existing Sessions with the matching generation. Does not change IDs,
- * credentials, employee records, or payroll data.
+ * Run once before deploying generation-enforced login/session code.
+ * Assigns immutable UUID generations to existing Users rows and binds only
+ * legacy blank-generation sessions. Existing mismatched sessions are revoked.
+ * Does not change IDs, credentials, employee records, or payroll data.
  */
 function migrateAccountGenerations() {
   const lock = LockService.getScriptLock();
@@ -19,7 +19,9 @@ function migrateAccountGenerations() {
     const sessions = getSheet_(APP_CONFIG.SHEETS.SESSIONS);
     ensureAccountGenerationColumn_(sessions);
     const sessionMap = getHeaderMap_(sessions);
-    requireColumns_(sessionMap, ["User_ID", "Account_Generation"]);
+    requireColumns_(sessionMap, [
+      "User_ID", "Account_Generation", "Revoked_At", "Token_Hash", "Expires_At"
+    ]);
 
     const userLast = users.getLastRow();
     const generationByUser = Object.create(null);
@@ -29,11 +31,11 @@ function migrateAccountGenerations() {
       ? users.getRange(2, 1, userLast - 1, users.getLastColumn()).getValues()
       : [];
 
-    // Validate all existing IDs and generations before writing anything.
+    // Validate duplicate IDs and generations before changing account data.
     userRows.forEach(function(row) {
       const userId = String(row[userMap.User_ID] || "").trim();
       if (!userId) return;
-      if (generationByUser[userId] !== undefined) {
+      if (Object.prototype.hasOwnProperty.call(generationByUser, userId)) {
         throw new Error("Duplicate User_ID detected; migration stopped before changing account data.");
       }
       const generation = String(row[userMap.Account_Generation] || "").trim();
@@ -42,13 +44,11 @@ function migrateAccountGenerations() {
           throw new Error("Duplicate Account_Generation detected; migration stopped before changing account data.");
         }
         usedGenerations[generation] = true;
-        generationByUser[userId] = generation;
-      } else {
-        generationByUser[userId] = "";
       }
+      generationByUser[userId] = generation;
     });
 
-    // Assign unique UUIDs only after validation has passed.
+    // Assign a unique immutable generation to accounts that do not have one.
     userRows.forEach(function(row, index) {
       const userId = String(row[userMap.User_ID] || "").trim();
       if (!userId || generationByUser[userId]) return;
@@ -60,36 +60,56 @@ function migrateAccountGenerations() {
       usersUpdated++;
     });
 
+    SpreadsheetApp.flush();
+
     const sessionLast = sessions.getLastRow();
-    let sessionsUpdated = 0;
+    let sessionsBound = 0;
+    let sessionsRevoked = 0;
     if (sessionLast >= 2) {
       const rows = sessions.getRange(2, 1, sessionLast - 1, sessions.getLastColumn()).getValues();
       rows.forEach(function(row, index) {
+        const rowNumber = index + 2;
         const userId = String(row[sessionMap.User_ID] || "").trim();
-        if (!userId) return;
-        const generation = generationByUser[userId];
-        if (!generation) {
-          // Orphan sessions cannot authenticate; revoke them rather than
-          // associating them with a future account.
-          const revokedIndex = sessionMap.Revoked_At;
-          if (revokedIndex !== undefined && !row[revokedIndex]) {
-            sessions.getRange(index + 2, revokedIndex + 1).setValue(new Date());
+        const existing = String(row[sessionMap.Account_Generation] || "").trim();
+        const revoked = row[sessionMap.Revoked_At];
+
+        // Invalid/orphaned rows must never be carried into a future account.
+        const generation = userId ? generationByUser[userId] : "";
+        if (!generation || (existing && existing !== generation)) {
+          if (!revoked) {
+            sessions.getRange(rowNumber, sessionMap.Revoked_At + 1).setValue(new Date());
+            sessionsRevoked++;
           }
           return;
         }
-        const existing = String(row[sessionMap.Account_Generation] || "").trim();
-        if (existing !== generation) {
-          sessions.getRange(index + 2, sessionMap.Account_Generation + 1).setValue(generation);
-          sessionsUpdated++;
+
+        // Only bind legacy sessions with an empty generation. Never overwrite
+        // a non-empty generation, because it may belong to a previous account.
+        if (!existing) {
+          sessions.getRange(rowNumber, sessionMap.Account_Generation + 1).setValue(generation);
+          sessionsBound++;
         }
       });
     }
 
     SpreadsheetApp.flush();
+
+    // Read-back verification: every user with an ID must now have a generation.
+    const verifiedUsers = users.getLastRow() >= 2
+      ? users.getRange(2, 1, users.getLastRow() - 1, users.getLastColumn()).getValues()
+      : [];
+    verifiedUsers.forEach(function(row) {
+      if (String(row[userMap.User_ID] || "").trim() &&
+          !String(row[userMap.Account_Generation] || "").trim()) {
+        throw new Error("Verification failed: a user account is missing Account_Generation.");
+      }
+    });
+
     return {
       ok: true,
       usersAssignedGeneration: usersUpdated,
-      sessionsBoundToGeneration: sessionsUpdated,
+      sessionsBoundToGeneration: sessionsBound,
+      sessionsRevokedAsOrphanOrMismatch: sessionsRevoked,
       existingUserIdsChanged: 0,
       credentialsChanged: 0,
       payrollRecordsChanged: 0
@@ -98,7 +118,6 @@ function migrateAccountGenerations() {
     lock.releaseLock();
   }
 }
-
 
 /** Adds only the missing generation header; existing columns are untouched. */
 function ensureAccountGenerationColumn_(sheet) {
