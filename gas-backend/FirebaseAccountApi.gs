@@ -74,7 +74,7 @@ function createFirebaseLinkedUserAccount_(actor, data) {
     "Created_At", "Created_By", "Password_Hash", "Password_Salt",
     "Must_Change_Password", "Failed_Login_Attempts", "Locked_Until",
     "Last_Login_At", "Updated_At", "Firebase_UID", "Email",
-    "Email_Verified"
+    "Email_Verified", "Account_Generation"
   ]);
 
   // Do an early duplicate check. The definitive check is repeated under lock.
@@ -114,6 +114,7 @@ function createFirebaseLinkedUserAccount_(actor, data) {
       const row = new Array(usersSheet.getLastColumn()).fill("");
 
       row[usersMap.User_ID] = newUserId;
+      row[usersMap.Account_Generation] = Utilities.getUuid();
       row[usersMap.Google_Email] = employee.email;
       row[usersMap.Employee_ID] = employeeId;
       row[usersMap.Role] = role;
