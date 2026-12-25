@@ -23,7 +23,8 @@ function firebaseLogin_(idToken) {
     "Firebase_UID",
     "Email",
     "Email_Verified",
-    "Must_Change_Password"
+    "Must_Change_Password",
+    "Account_Generation"
   ];
 
   requireColumns_(usersMap, requiredUserColumns);
