@@ -127,7 +127,8 @@ function bootstrapDeveloperAccount_(idToken) {
     "Updated_At",
     "Firebase_UID",
     "Email",
-    "Email_Verified"
+    "Email_Verified",
+    "Account_Generation"
   ];
 
   requireColumns_(map, required);
@@ -186,6 +187,7 @@ function bootstrapDeveloperAccount_(idToken) {
     const newRow = new Array(sheet.getLastColumn()).fill("");
 
     newRow[map.User_ID] = userId;
+    newRow[map.Account_Generation] = Utilities.getUuid();
     newRow[map.Google_Email] = approvedEmail;
     newRow[map.Employee_ID] = employeeId;
     newRow[map.Role] = APP_CONFIG.ROLES.DEVELOPER;
