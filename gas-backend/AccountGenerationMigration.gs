@@ -23,25 +23,42 @@ function migrateAccountGenerations() {
 
     const userLast = users.getLastRow();
     const generationByUser = Object.create(null);
+    const usedGenerations = Object.create(null);
     let usersUpdated = 0;
+    const userRows = userLast >= 2
+      ? users.getRange(2, 1, userLast - 1, users.getLastColumn()).getValues()
+      : [];
 
-    if (userLast >= 2) {
-      const rows = users.getRange(2, 1, userLast - 1, users.getLastColumn()).getValues();
-      rows.forEach(function(row, index) {
-        const userId = String(row[userMap.User_ID] || "").trim();
-        if (!userId) return;
-        if (generationByUser[userId]) {
-          throw new Error("Duplicate User_ID detected; migration stopped without changing session rows.");
+    // Validate all existing IDs and generations before writing anything.
+    userRows.forEach(function(row) {
+      const userId = String(row[userMap.User_ID] || "").trim();
+      if (!userId) return;
+      if (generationByUser[userId] !== undefined) {
+        throw new Error("Duplicate User_ID detected; migration stopped before changing account data.");
+      }
+      const generation = String(row[userMap.Account_Generation] || "").trim();
+      if (generation) {
+        if (usedGenerations[generation]) {
+          throw new Error("Duplicate Account_Generation detected; migration stopped before changing account data.");
         }
-        let generation = String(row[userMap.Account_Generation] || "").trim();
-        if (!generation) {
-          generation = Utilities.getUuid();
-          users.getRange(index + 2, userMap.Account_Generation + 1).setValue(generation);
-          usersUpdated++;
-        }
+        usedGenerations[generation] = true;
         generationByUser[userId] = generation;
-      });
-    }
+      } else {
+        generationByUser[userId] = "";
+      }
+    });
+
+    // Assign unique UUIDs only after validation has passed.
+    userRows.forEach(function(row, index) {
+      const userId = String(row[userMap.User_ID] || "").trim();
+      if (!userId || generationByUser[userId]) return;
+      let generation = Utilities.getUuid();
+      while (usedGenerations[generation]) generation = Utilities.getUuid();
+      usedGenerations[generation] = true;
+      generationByUser[userId] = generation;
+      users.getRange(index + 2, userMap.Account_Generation + 1).setValue(generation);
+      usersUpdated++;
+    });
 
     const sessionLast = sessions.getLastRow();
     let sessionsUpdated = 0;
