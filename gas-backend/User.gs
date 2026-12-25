@@ -299,7 +299,7 @@ function createUserAccount_(actor, data) {
   requireColumns_(map, [
     "User_ID", "Employee_ID", "Password_Hash", "Password_Salt",
     "Role", "Status", "Must_Change_Password", "Failed_Login_Attempts",
-    "Locked_Until", "Last_Login_At", "Created_At", "Created_By", "Updated_At"
+    "Locked_Until", "Last_Login_At", "Created_At", "Created_By", "Updated_At", "Account_Generation"
   ]);
 
   const lock = LockService.getScriptLock();
@@ -323,7 +323,7 @@ function createUserAccount_(actor, data) {
     const row = new Array(sheet.getLastColumn()).fill("");
 
     row[map.User_ID] = newUserId;
-    if (map.Account_Generation !== undefined) row[map.Account_Generation] = Utilities.getUuid();
+    row[map.Account_Generation] = Utilities.getUuid();
     row[map.Employee_ID] = employeeId;
     row[map.Password_Hash] = passwordData.hash;
     row[map.Password_Salt] = passwordData.salt;
