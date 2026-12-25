@@ -7,15 +7,14 @@
  * - PBKDF2 performance test
  * - PWA -> Cloudflare -> Google Apps Script API bridge
  *
- * Protected administration:
- * - Developer-only permanent Firebase employee identity deletion
+ * Protected administration is routed through authenticated GAS actions.
+ * Permanent employee deletion is intentionally disabled pending archive integration.
  *
  * Secrets:
  * env.STIKI_RANDOM_SECRET
  * env.STIKI_API_BRIDGE_SECRET
  *
- * Federated credential binding:
- * env.STIKI_FIREBASE_ADMIN (Google Cloud Workload Identity Federation)
+ * Firebase administrative deletion is intentionally not exposed by this Worker.
  */
 
 const GAS_API_URL =
@@ -23,12 +22,6 @@ const GAS_API_URL =
 
 const ALLOWED_ORIGIN =
   "https://stiki-sticker.github.io";
-
-const FIREBASE_PROJECT_ID = "stiki-payroll";
-const FIREBASE_DELETE_URL =
-  "https://identitytoolkit.googleapis.com/v1/projects/" +
-  FIREBASE_PROJECT_ID +
-  "/accounts:delete";
 
 const API_ACTIONS = [
   "health",
@@ -104,177 +97,6 @@ async function callGas_(env, payload) {
   }
 
   return data;
-}
-
-/**
- * Two-phase deletion:
- * 1. GAS validates the active developer session, exact typed confirmation,
- *    employee status, linked EMPLOYEE account, email mapping and Firebase UID.
- * 2. Google Identity Toolkit deletes by Firebase UID (never by email).
- * 3. GAS revalidates the mapping, revokes sessions, clears PII/credentials,
- *    preserves historical IDs and writes an audit event.
- *
- * A retry after Firebase deletion is safe: only the exact USER_NOT_FOUND
- * response is treated as an already-completed Firebase deletion.
- */
-async function permanentlyDeleteEmployee_(body, env) {
-  if (!env.STIKI_FIREBASE_ADMIN ||
-      typeof env.STIKI_FIREBASE_ADMIN.fetch !== "function") {
-    return {
-      status: 503,
-      data: {
-        ok: false,
-        error: "Firebase administration is not configured on this Worker yet."
-      }
-    };
-  }
-
-  const employeeId = String(body.employeeId || "").trim().toUpperCase();
-  const confirmation = String(body.confirmation || "");
-  if (!employeeId || confirmation !== "DELETE " + employeeId) {
-    return {
-      status: 400,
-      data: { ok: false, error: "Type DELETE followed by the exact Employee ID." }
-    };
-  }
-
-  let prepared;
-  try {
-    prepared = await callGas_(env, {
-      action: "preparePermanentEmployeeDeletion",
-      sessionToken: body.sessionToken,
-      employeeId: employeeId,
-      confirmation: confirmation
-    });
-  } catch (error) {
-    return {
-      status: error.backendRejected ? 400 : 502,
-      data: {
-        ok: false,
-        error: error.backendRejected
-          ? error.message
-          : "Unable to verify the employee with the STIKI backend."
-      }
-    };
-  }
-
-  const userId = String(prepared.userId || "").trim();
-  if (prepared.alreadyFinalized === true &&
-      String(prepared.employeeId || "").trim().toUpperCase() === employeeId &&
-      userId) {
-    return {
-      status: 200,
-      data: {
-        ok: true,
-        employeeId: employeeId,
-        userId: userId,
-        status: "ARCHIVED",
-        firebaseIdentityDeleted: true,
-        personalDataCleared: true,
-        message: "This employee's Firebase identity and personal profile data were already permanently deleted."
-      }
-    };
-  }
-
-  const firebaseUid = String(prepared.firebaseUid || "").trim();
-  if (!firebaseUid || !userId ||
-      String(prepared.employeeId || "").trim().toUpperCase() !== employeeId) {
-    return {
-      status: 502,
-      data: { ok: false, error: "The STIKI backend returned incomplete deletion verification." }
-    };
-  }
-
-  let firebaseDeleted = false;
-  try {
-    const firebaseResponse = await env.STIKI_FIREBASE_ADMIN.fetch(
-      FIREBASE_DELETE_URL,
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ localId: firebaseUid })
-      }
-    );
-
-    const firebaseText = await firebaseResponse.text();
-    let firebaseData = {};
-    try {
-      firebaseData = JSON.parse(firebaseText || "{}");
-    } catch (error) {
-      firebaseData = {};
-    }
-
-    if (firebaseResponse.ok) {
-      firebaseDeleted = true;
-    } else {
-      const providerMessage = String(
-        firebaseData && firebaseData.error && firebaseData.error.message || ""
-      );
-      if (/(^|[^A-Z0-9_])USER_NOT_FOUND([^A-Z0-9_]|$)/i.test(providerMessage)) {
-        // Safe retry path: the identity was deleted in a previous attempt,
-        // but the Sheet finalization did not finish.
-        firebaseDeleted = true;
-      } else {
-        return {
-          status: 502,
-          data: {
-            ok: false,
-            error: "Firebase did not confirm deletion. STIKI records were not changed."
-          }
-        };
-      }
-    }
-  } catch (error) {
-    return {
-      status: 502,
-      data: {
-        ok: false,
-        error: "Unable to contact Firebase. STIKI records were not changed."
-      }
-    };
-  }
-
-  if (!firebaseDeleted) {
-    return {
-      status: 502,
-      data: { ok: false, error: "Firebase deletion could not be verified." }
-    };
-  }
-
-  try {
-    const finalized = await callGas_(env, {
-      action: "finalizePermanentEmployeeDeletion",
-      sessionToken: body.sessionToken,
-      employeeId: employeeId,
-      userId: userId,
-      firebaseUid: firebaseUid,
-      confirmation: confirmation
-    });
-
-    return {
-      status: 200,
-      data: {
-        ok: true,
-        employeeId: employeeId,
-        userId: userId,
-        status: finalized.status || "ARCHIVED",
-        firebaseIdentityDeleted: true,
-        personalDataCleared: true,
-        message: finalized.message ||
-          "Firebase identity deleted and linked personal profile data cleared."
-      }
-    };
-  } catch (error) {
-    // The UID remains in Sheets if finalization failed, allowing a safe retry.
-    // On retry Google returns USER_NOT_FOUND and the exact case is accepted.
-    return {
-      status: 502,
-      data: {
-        ok: false,
-        error: "Firebase identity deletion was completed, but STIKI cleanup did not finish. Retry this same deletion to complete cleanup."
-      }
-    };
-  }
 }
 
 export default {
@@ -395,13 +217,6 @@ export default {
         elapsedMs: Math.round(elapsed * 100) / 100,
         hashLength: derived.byteLength * 2
       }, 200);
-    }
-
-    // The permanent-deletion route is deliberately not included in the
-    // ordinary action allowlist and never returns the Firebase UID to the PWA.
-    if (action === "permanentlyDeleteEmployee") {
-      const result = await permanentlyDeleteEmployee_(body, env);
-      return respond(result.data, result.status);
     }
 
     if (!API_ACTIONS.includes(action)) {
