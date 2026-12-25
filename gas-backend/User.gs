@@ -123,7 +123,8 @@ function getUserByEmployeeId_(employeeId) {
     mustChangePassword:
       row[map.Must_Change_Password] === true ||
       String(row[map.Must_Change_Password]).toUpperCase() === "TRUE",
-    canEditEmployees: map.Can_Edit_Employees !== undefined && (row[map.Can_Edit_Employees] === true || String(row[map.Can_Edit_Employees]).toUpperCase() === "TRUE")
+    canEditEmployees: map.Can_Edit_Employees !== undefined && (row[map.Can_Edit_Employees] === true || String(row[map.Can_Edit_Employees]).toUpperCase() === "TRUE"),
+    accountGeneration: map.Account_Generation !== undefined ? String(row[map.Account_Generation] || "").trim() : ""
   };
 }
 
@@ -168,7 +169,8 @@ function getUserById_(userId) {
     mustChangePassword:
       row[map.Must_Change_Password] === true ||
       String(row[map.Must_Change_Password]).toUpperCase() === "TRUE",
-    canEditEmployees: map.Can_Edit_Employees !== undefined && (row[map.Can_Edit_Employees] === true || String(row[map.Can_Edit_Employees]).toUpperCase() === "TRUE")
+    canEditEmployees: map.Can_Edit_Employees !== undefined && (row[map.Can_Edit_Employees] === true || String(row[map.Can_Edit_Employees]).toUpperCase() === "TRUE"),
+    accountGeneration: map.Account_Generation !== undefined ? String(row[map.Account_Generation] || "").trim() : ""
   };
 }
 
