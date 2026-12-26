@@ -38,25 +38,6 @@ function hexToBytes_(hex) {
 
 
 
-/**
- * Generates hexadecimal random data using Apps Script UUID generation.
- * Each UUID contributes 32 hexadecimal characters; excess characters
- * are trimmed to return exactly byteLength * 2 hexadecimal characters.
- */
-function generateSecureRandomHex_(byteLength) {
-  const length = Number(byteLength);
-  if (!Number.isInteger(length) || length < 1 || length > 1024) {
-    throw new Error("Invalid secure-random byte length.");
-  }
-
-  let hex = "";
-  while (hex.length < length * 2) {
-    hex += Utilities.getUuid().replace(/-/g, "");
-  }
-
-  return hex.substring(0, length * 2).toLowerCase();
-}
-
 /* ---------- SALT GENERATION ---------- */
 
 function generateSaltHex_() {
