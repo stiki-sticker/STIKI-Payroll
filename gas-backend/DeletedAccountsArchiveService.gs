@@ -5,8 +5,8 @@
  * It stores former employee profile snapshots only after a future deletion
  * workflow has been implemented and independently verified.
  *
- * This bootstrap creates headers only. It does NOT copy employee data,
- * delete Firebase identities, clear active profiles, or modify payroll history.
+ * Bootstrap creates headers only. It does NOT copy employee data, delete
+ * Firebase identities, clear active profiles, or modify payroll history.
  */
 
 const DELETED_ACCOUNTS_ARCHIVE_CONFIG = Object.freeze({
@@ -57,12 +57,97 @@ const DELETED_ACCOUNT_ACCESS_HEADERS = Object.freeze([
 ]);
 
 /**
- * Run manually from the Apps Script editor once.
- * Confirms the archive ID is distinct from both active and historical archives,
- * creates empty archive tabs, and stores a dedicated Script Property.
+ * READ-ONLY diagnostic.
+ * Logs the complete result in Apps Script Executions and returns it.
+ * Does not create sheets, write Script Properties, or change spreadsheet data.
+ */
+function getDeletedAccountsArchiveStatus() {
+  const cfg = DELETED_ACCOUNTS_ARCHIVE_CONFIG;
+  const properties = PropertiesService.getScriptProperties();
+  const configuredId = properties.getProperty(cfg.PROPERTY_KEY) || "";
+  const historicalId = properties.getProperty(
+    cfg.EXISTING_HISTORICAL_ARCHIVE_PROPERTY_KEY
+  ) || "";
+
+  const result = {
+    ok: true,
+    configured: Boolean(configuredId),
+    archiveSpreadsheetId: configuredId,
+    expectedArchiveSpreadsheetId: cfg.EXPECTED_ARCHIVE_ID,
+    activeDatabaseId: cfg.ACTIVE_DATABASE_ID,
+    historicalArchiveSpreadsheetId: historicalId,
+    idsAreDistinct: Boolean(
+      configuredId &&
+      configuredId !== cfg.ACTIVE_DATABASE_ID &&
+      configuredId !== historicalId
+    ),
+    propertyMatchesExpectedArchive: configuredId === cfg.EXPECTED_ARCHIVE_ID,
+    archiveAccessible: false,
+    profileSheetExists: false,
+    accessLogSheetExists: false,
+    profileHeadersVerified: false,
+    accessLogHeadersVerified: false,
+    diagnosticError: ""
+  };
+
+  if (configuredId) {
+    try {
+      if (configuredId !== cfg.ACTIVE_DATABASE_ID &&
+          configuredId !== historicalId) {
+        const archive = SpreadsheetApp.openById(configuredId);
+        result.archiveAccessible = archive.getId() === configuredId;
+
+        const profileSheet = archive.getSheetByName(cfg.PROFILE_SHEET);
+        const accessLogSheet = archive.getSheetByName(cfg.ACCESS_LOG_SHEET);
+
+        result.profileSheetExists = Boolean(profileSheet);
+        result.accessLogSheetExists = Boolean(accessLogSheet);
+
+        if (profileSheet) {
+          result.profileHeadersVerified =
+            deletedArchiveHeadersMatch_(profileSheet, DELETED_ACCOUNT_PROFILE_HEADERS);
+        }
+        if (accessLogSheet) {
+          result.accessLogHeadersVerified =
+            deletedArchiveHeadersMatch_(accessLogSheet, DELETED_ACCOUNT_ACCESS_HEADERS);
+        }
+      }
+    } catch (error) {
+      result.diagnosticError = String(error && error.message ? error.message : error);
+    }
+  }
+
+  result.readyForArchiveSetup = Boolean(
+    result.propertyMatchesExpectedArchive &&
+    result.idsAreDistinct &&
+    result.archiveAccessible &&
+    result.profileSheetExists &&
+    result.accessLogSheetExists &&
+    result.profileHeadersVerified &&
+    result.accessLogHeadersVerified
+  );
+
+  Logger.log("STIKI DELETED ACCOUNTS ARCHIVE STATUS");
+  Logger.log(JSON.stringify(result, null, 2));
+  return result;
+}
+
+/** Compare the existing first row without changing the sheet. */
+function deletedArchiveHeadersMatch_(sheet, expectedHeaders) {
+  if (!sheet || sheet.getLastColumn() !== expectedHeaders.length) return false;
+  const actual = sheet.getRange(1, 1, 1, expectedHeaders.length)
+    .getDisplayValues()[0];
+  return JSON.stringify(actual) === JSON.stringify(expectedHeaders);
+}
+
+/**
+ * MUTATING SETUP — run only after reviewing the existing archive.
+ * Creates/verifies empty tabs and stores the dedicated Script Property.
+ * Does not copy employee data or delete/modify employee accounts.
  */
 function configureDeletedAccountsArchive() {
   const cfg = DELETED_ACCOUNTS_ARCHIVE_CONFIG;
+
   if (cfg.EXPECTED_ARCHIVE_ID === cfg.ACTIVE_DATABASE_ID) {
     throw new Error("Safety check failed: deleted-account archive matches the active database.");
   }
@@ -91,19 +176,12 @@ function configureDeletedAccountsArchive() {
     throw new Error("Safety check failed: deleted-account archive and historical archive are the same spreadsheet.");
   }
 
-  ensureDeletedArchiveSheet_(
-    archive,
-    cfg.PROFILE_SHEET,
-    DELETED_ACCOUNT_PROFILE_HEADERS
-  );
-  ensureDeletedArchiveSheet_(
-    archive,
-    cfg.ACCESS_LOG_SHEET,
-    DELETED_ACCOUNT_ACCESS_HEADERS
-  );
+  ensureDeletedArchiveSheet_(archive, cfg.PROFILE_SHEET, DELETED_ACCOUNT_PROFILE_HEADERS);
+  ensureDeletedArchiveSheet_(archive, cfg.ACCESS_LOG_SHEET, DELETED_ACCOUNT_ACCESS_HEADERS);
 
   let readme = archive.getSheetByName(cfg.README_SHEET);
   if (!readme) readme = archive.insertSheet(cfg.README_SHEET);
+
   const readmeValues = [
     ["STIKI Deleted Accounts Archive", "Dedicated former-employee profile archive"],
     ["Archive Spreadsheet ID", archive.getId()],
@@ -114,6 +192,7 @@ function configureDeletedAccountsArchive() {
     ["Deletion Safety", "No profile may be scrubbed until archive read-back verification succeeds."],
     ["Access", "Restrict Google Sheets sharing to authorized Developers only."]
   ];
+
   readme.clearContents();
   readme.getRange(1, 1, readmeValues.length, 2).setValues(readmeValues);
   readme.setFrozenRows(1);
@@ -121,7 +200,6 @@ function configureDeletedAccountsArchive() {
 
   SpreadsheetApp.flush();
 
-  // Re-open and verify the exact spreadsheet identity and required headers.
   const verified = SpreadsheetApp.openById(cfg.EXPECTED_ARCHIVE_ID);
   verifyDeletedArchiveHeaders_(
     verified.getSheetByName(cfg.PROFILE_SHEET),
@@ -134,7 +212,7 @@ function configureDeletedAccountsArchive() {
 
   properties.setProperty(cfg.PROPERTY_KEY, verified.getId());
 
-  return {
+  const result = {
     ok: true,
     configured: true,
     archiveSpreadsheetId: verified.getId(),
@@ -147,6 +225,10 @@ function configureDeletedAccountsArchive() {
     dataCopied: 0,
     employeeRecordsChanged: 0
   };
+
+  Logger.log("STIKI DELETED ACCOUNTS ARCHIVE CONFIGURATION");
+  Logger.log(JSON.stringify(result, null, 2));
+  return result;
 }
 
 function ensureDeletedArchiveSheet_(spreadsheet, sheetName, headers) {
@@ -174,26 +256,4 @@ function verifyDeletedArchiveHeaders_(sheet, headers) {
   if (JSON.stringify(actual) !== JSON.stringify(headers)) {
     throw new Error("Archive headers do not match the expected schema in " + sheet.getName() + ".");
   }
-}
-
-function getDeletedAccountsArchiveStatus() {
-  const cfg = DELETED_ACCOUNTS_ARCHIVE_CONFIG;
-  const properties = PropertiesService.getScriptProperties();
-  const id = properties.getProperty(cfg.PROPERTY_KEY) || "";
-  const historicalId = properties.getProperty(
-    cfg.EXISTING_HISTORICAL_ARCHIVE_PROPERTY_KEY
-  ) || "";
-
-  return {
-    ok: true,
-    configured: Boolean(id),
-    archiveSpreadsheetId: id,
-    activeDatabaseId: cfg.ACTIVE_DATABASE_ID,
-    historicalArchiveSpreadsheetId: historicalId,
-    idsAreDistinct: Boolean(
-      id &&
-      id !== cfg.ACTIVE_DATABASE_ID &&
-      id !== historicalId
-    )
-  };
 }
