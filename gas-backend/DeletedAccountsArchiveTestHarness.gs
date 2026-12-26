@@ -852,6 +852,14 @@ function getAccountIdentityIntegrityAudit() {
     Object.keys(report.findings).forEach(function(key) {
       report.counts.findings[key] = report.findings[key].length;
     });
+    // Retained Firebase identities for inactive/archived accounts are
+    // informational by design; all other findings require review.
+    const reviewKeys = Object.keys(report.findings).filter(function(key) {
+      return key !== "archivedOrInactiveAccountsWithFirebaseIdentity";
+    });
+    report.clean = reviewKeys.every(function(key) {
+      return report.findings[key].length === 0;
+    });
     report.ok = true;
   } catch (error) {
     report.errors.push(String(error && error.message ? error.message : error));
