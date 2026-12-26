@@ -57,8 +57,9 @@ function getDeletedAccountsArchiveTestPreflight() {
     );
 
     const state = deletedArchiveTestReadSourceState_();
-    report.checks.employeeFoundExactlyOnce = Boolean(state.employee);
-    report.checks.userFoundExactlyOnce = Boolean(state.user);
+    // The source-state reader only returns after both row-count checks pass.
+    report.checks.employeeFoundExactlyOnce = state.employeeFoundExactlyOnce === true;
+    report.checks.userFoundExactlyOnce = state.userFoundExactlyOnce === true;
     report.checks.employeeIdMatches = state.employeeId === cfg.EMPLOYEE_ID;
     report.checks.userIdMatches = state.userId === cfg.USER_ID;
     report.checks.accountRoleIsEmployee = state.role === "EMPLOYEE";
@@ -252,6 +253,10 @@ function deletedArchiveTestReadSourceState_() {
   ).trim().toLowerCase();
 
   return {
+    // These flags are true only because the function throws unless each
+    // corresponding lookup returned exactly one row.
+    employeeFoundExactlyOnce: employeeMatches.length === 1,
+    userFoundExactlyOnce: userMatches.length === 1,
     employeeId: normalizeEmployeeId_(employee[employeeMap.Employee_ID]),
     userId: String(user[userMap.User_ID] || "").trim(),
     role: normalizeRole_(user[userMap.Role]),
