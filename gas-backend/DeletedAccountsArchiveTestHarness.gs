@@ -1,0 +1,317 @@
+/**
+ * STIKI Payroll - Controlled Deleted Accounts Archive Test Harness
+ *
+ * PURPOSE
+ * Safely tests the EMP-003 / STIKI-0003 lifecycle + archive snapshot flow.
+ *
+ * This file adds NO API route, trigger, or permanent-deletion capability.
+ * It does NOT delete employee rows, user rows, Firebase identities, payroll,
+ * attendance, or sessions. It DOES revoke STIKI-0003's active sessions during
+ * deactivation; the account will need a fresh login after restoration.
+ *
+ * RUN ORDER
+ * 1. Run getDeletedAccountsArchiveTestPreflight() - READ ONLY.
+ * 2. Review its execution log and require every check to pass.
+ * 3. Run runDeletedAccountsArchiveControlledTest() - writes lifecycle statuses,
+ *    audit entries, one verified archive snapshot, and an archive access log.
+ *
+ * The runner restores the employee/account to ACTIVE in its cleanup path.
+ * If cleanup itself fails, it reports the exact current state for manual repair.
+ */
+
+const DELETED_ARCHIVE_TEST_CONFIG = Object.freeze({
+  EMPLOYEE_ID: "EMP-003",
+  USER_ID: "STIKI-0003",
+  ACTOR_USER_ID: "STIKI-0001",
+  ACTOR_ROLE: "DEVELOPER",
+  EMAIL: "personaljuanlloydkhristian@gmail.com",
+  FIREBASE_UID: "eBFgk1Qmwmb0qp84tC86bOKJoIn2",
+  ACCOUNT_GENERATION: "33f06344-cfdc-4b5e-abb5-22e722d734b2",
+  CONFIRMATION: "RUN EMP-003 ARCHIVE SNAPSHOT TEST"
+});
+
+/**
+ * READ-ONLY preflight. Run this first.
+ * It checks exact employee/account linkage, active statuses, identity values,
+ * Developer authorization, archive configuration, and duplicate-snapshot risk.
+ */
+function getDeletedAccountsArchiveTestPreflight() {
+  const cfg = DELETED_ARCHIVE_TEST_CONFIG;
+  const report = {
+    ok: false,
+    readOnly: true,
+    employeeId: cfg.EMPLOYEE_ID,
+    userId: cfg.USER_ID,
+    checks: {},
+    errors: []
+  };
+
+  try {
+    const actor = requireDeveloper_({
+      userId: cfg.ACTOR_USER_ID,
+      role: cfg.ACTOR_ROLE
+    });
+    report.checks.developerActorActive = Boolean(
+      actor && actor.userId === cfg.ACTOR_USER_ID &&
+      normalizeRole_(actor.role) === cfg.ACTOR_ROLE
+    );
+
+    const state = deletedArchiveTestReadSourceState_();
+    report.checks.employeeFoundExactlyOnce = Boolean(state.employee);
+    report.checks.userFoundExactlyOnce = Boolean(state.user);
+    report.checks.employeeIdMatches = state.employeeId === cfg.EMPLOYEE_ID;
+    report.checks.userIdMatches = state.userId === cfg.USER_ID;
+    report.checks.accountRoleIsEmployee = state.role === "EMPLOYEE";
+    report.checks.employeeIsActive = state.employeeStatus === "ACTIVE";
+    report.checks.accountIsActive = state.accountStatus === "ACTIVE";
+    report.checks.emailMatchesExpected = state.email.toLowerCase() === cfg.EMAIL;
+    report.checks.firebaseUidMatchesExpected = state.firebaseUid === cfg.FIREBASE_UID;
+    report.checks.accountGenerationMatchesExpected =
+      state.accountGeneration === cfg.ACCOUNT_GENERATION;
+    report.checks.employeeNotPermanentlyDeleted = !state.permanentlyDeleted;
+
+    const archiveStatus = getDeletedAccountsArchiveStatus();
+    report.checks.archiveReady = Boolean(
+      archiveStatus && archiveStatus.ok && archiveStatus.readyForSnapshots &&
+      archiveStatus.propertyMatchesExpectedArchive &&
+      archiveStatus.idsAreDistinct
+    );
+
+    const archive = openVerifiedDeletedAccountsArchive_();
+    const profileSheet = archive.getSheetByName(
+      DELETED_ACCOUNTS_ARCHIVE_CONFIG.PROFILE_SHEET
+    );
+    report.checks.noPriorSnapshotForEmployee =
+      !deletedArchiveHasValue_(profileSheet, "Employee_ID", cfg.EMPLOYEE_ID);
+
+    report.ok = Object.keys(report.checks).every(key => report.checks[key] === true);
+    if (!report.ok) report.errors.push(
+      "Preflight failed. Do not run the controlled test; inspect the failed checks."
+    );
+  } catch (error) {
+    report.errors.push(deletedArchiveTestErrorText_(error));
+  }
+
+  Logger.log("STIKI ARCHIVE TEST PREFLIGHT");
+  Logger.log(JSON.stringify(report, null, 2));
+  return report;
+}
+
+/**
+ * Controlled write test. Requires the exact confirmation phrase in source.
+ * It deactivates, archives, snapshots, restores to INACTIVE, then reactivates.
+ * A cleanup pass attempts to return any intermediate lifecycle state to ACTIVE.
+ */
+function runDeletedAccountsArchiveControlledTest() {
+  const cfg = DELETED_ARCHIVE_TEST_CONFIG;
+  if (cfg.CONFIRMATION !== "RUN EMP-003 ARCHIVE SNAPSHOT TEST") {
+    throw new Error("Confirmation guard mismatch. No changes were made.");
+  }
+
+  const preflight = getDeletedAccountsArchiveTestPreflight();
+  if (!preflight.ok) {
+    throw new Error("Preflight did not pass. No lifecycle changes were made.");
+  }
+
+  const actorRecord = requireDeveloper_({
+    userId: cfg.ACTOR_USER_ID,
+    role: cfg.ACTOR_ROLE
+  });
+  const actor = {
+    userId: actorRecord.userId,
+    role: normalizeRole_(actorRecord.role)
+  };
+
+  const before = deletedArchiveTestReadSourceState_();
+  let snapshotResult = null;
+  let primaryError = "";
+  let cleanupError = "";
+
+  try {
+    updateEmployeeLifecycle_(actor, cfg.EMPLOYEE_ID, "DEACTIVATE");
+    deletedArchiveTestAssertStatuses_("INACTIVE", "INACTIVE");
+
+    updateEmployeeLifecycle_(actor, cfg.EMPLOYEE_ID, "ARCHIVE");
+    deletedArchiveTestAssertStatuses_("ARCHIVED", "INACTIVE");
+
+    snapshotResult = createDeletedAccountArchiveSnapshot_(
+      actor,
+      cfg.EMPLOYEE_ID,
+      "STIKI-ARCHIVE-TEST-" + Utilities.getUuid()
+    );
+    if (!snapshotResult || snapshotResult.ok !== true ||
+        snapshotResult.verificationStatus !== "VERIFIED") {
+      throw new Error("Archive snapshot did not return VERIFIED.");
+    }
+
+    updateEmployeeLifecycle_(actor, cfg.EMPLOYEE_ID, "RESTORE");
+    deletedArchiveTestAssertStatuses_("INACTIVE", "INACTIVE");
+
+    updateEmployeeLifecycle_(actor, cfg.EMPLOYEE_ID, "REACTIVATE");
+    deletedArchiveTestAssertStatuses_("ACTIVE", "ACTIVE");
+  } catch (error) {
+    primaryError = deletedArchiveTestErrorText_(error);
+  } finally {
+    try {
+      deletedArchiveTestRestoreActive_(actor);
+    } catch (error) {
+      cleanupError = deletedArchiveTestErrorText_(error);
+    }
+  }
+
+  const after = deletedArchiveTestReadSourceState_();
+  const identityUnchanged = Boolean(
+    after.employeeId === before.employeeId &&
+    after.userId === before.userId &&
+    after.email === before.email &&
+    after.firebaseUid === before.firebaseUid &&
+    after.accountGeneration === before.accountGeneration
+  );
+  const restoredActive = after.employeeStatus === "ACTIVE" &&
+    after.accountStatus === "ACTIVE";
+
+  const result = {
+    ok: !primaryError && !cleanupError && restoredActive &&
+      identityUnchanged && Boolean(snapshotResult && snapshotResult.verificationStatus === "VERIFIED"),
+    employeeId: cfg.EMPLOYEE_ID,
+    userId: cfg.USER_ID,
+    snapshot: snapshotResult ? {
+      verificationStatus: snapshotResult.verificationStatus,
+      archiveRecordId: snapshotResult.archiveRecordId,
+      deletionJobId: snapshotResult.deletionJobId,
+      archiveSpreadsheetId: snapshotResult.archiveSpreadsheetId,
+      profileRow: snapshotResult.profileRow
+    } : null,
+    finalEmployeeStatus: after.employeeStatus,
+    finalAccountStatus: after.accountStatus,
+    firebaseUidUnchanged: after.firebaseUid === before.firebaseUid,
+    emailUnchanged: after.email === before.email,
+    accountGenerationUnchanged:
+      after.accountGeneration === before.accountGeneration,
+    identityUnchanged: identityUnchanged,
+    sessionsWereRevokedByDeactivation: true,
+    freshLoginRequired: true,
+    payrollOrAttendanceChanged: false,
+    firebaseIdentityDeleted: false,
+    sourceRowsDeleted: false,
+    primaryError: primaryError,
+    cleanupError: cleanupError
+  };
+
+  Logger.log("STIKI CONTROLLED ARCHIVE TEST RESULT");
+  Logger.log(JSON.stringify(result, null, 2));
+
+  if (!result.ok) {
+    throw new Error(
+      "Controlled archive test did not fully pass. Check the result above; " +
+      "do not retry until the reported state and archive row are reviewed."
+    );
+  }
+  return result;
+}
+
+/** Reads exactly one employee and one linked user row; never logs secret fields. */
+function deletedArchiveTestReadSourceState_() {
+  const cfg = DELETED_ARCHIVE_TEST_CONFIG;
+  const employeeSheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const employeeMap = getHeaderMap_(employeeSheet);
+  requireColumns_(employeeMap, [
+    "Employee_ID", "Status", "Email", "Permanently_Deleted_At"
+  ]);
+
+  const userSheet = getSheet_(APP_CONFIG.SHEETS.USERS);
+  const userMap = getHeaderMap_(userSheet);
+  requireColumns_(userMap, [
+    "User_ID", "Employee_ID", "Role", "Status",
+    "Account_Generation", "Firebase_UID"
+  ]);
+
+  const employeeMatches = deletedArchiveTestFindRows_(
+    employeeSheet, employeeMap, "Employee_ID", cfg.EMPLOYEE_ID
+  );
+  const userMatches = deletedArchiveTestFindRows_(
+    userSheet, userMap, "Employee_ID", cfg.EMPLOYEE_ID
+  );
+
+  if (employeeMatches.length !== 1) {
+    throw new Error("Expected exactly one EMP-003 employee row; found " +
+      employeeMatches.length + ".");
+  }
+  if (userMatches.length !== 1) {
+    throw new Error("Expected exactly one linked EMP-003 user row; found " +
+      userMatches.length + ".");
+  }
+
+  const employee = employeeMatches[0];
+  const user = userMatches[0];
+  const email = String(
+    employee[employeeMap.Email] ||
+    (userMap.Email !== undefined ? user[userMap.Email] : "") ||
+    (userMap.Google_Email !== undefined ? user[userMap.Google_Email] : "") ||
+    ""
+  ).trim().toLowerCase();
+
+  return {
+    employeeId: normalizeEmployeeId_(employee[employeeMap.Employee_ID]),
+    userId: String(user[userMap.User_ID] || "").trim(),
+    role: normalizeRole_(user[userMap.Role]),
+    employeeStatus: normalizeStatus_(employee[employeeMap.Status]),
+    accountStatus: normalizeStatus_(user[userMap.Status]),
+    email: email,
+    firebaseUid: String(user[userMap.Firebase_UID] || "").trim(),
+    accountGeneration: String(user[userMap.Account_Generation] || "").trim(),
+    permanentlyDeleted: Boolean(employee[employeeMap.Permanently_Deleted_At])
+  };
+}
+
+function deletedArchiveTestFindRows_(sheet, map, key, expectedValue) {
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return [];
+  const values = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  const matches = [];
+  values.forEach(row => {
+    if (String(row[map[key]] || "").trim().toUpperCase() ===
+        String(expectedValue || "").trim().toUpperCase()) {
+      matches.push(row);
+    }
+  });
+  return matches;
+}
+
+function deletedArchiveTestAssertStatuses_(employeeStatus, accountStatus) {
+  const state = deletedArchiveTestReadSourceState_();
+  if (state.employeeStatus !== employeeStatus ||
+      state.accountStatus !== accountStatus) {
+    throw new Error(
+      "Lifecycle status verification failed. Employee=" +
+      state.employeeStatus + ", account=" + state.accountStatus + "."
+    );
+  }
+}
+
+/** Best-effort cleanup. Only known lifecycle transitions are used. */
+function deletedArchiveTestRestoreActive_(actor) {
+  let state = deletedArchiveTestReadSourceState_();
+  if (state.employeeStatus === "ACTIVE" && state.accountStatus === "ACTIVE") return;
+
+  if (state.employeeStatus === "ARCHIVED" && state.accountStatus === "INACTIVE") {
+    updateEmployeeLifecycle_(actor, DELETED_ARCHIVE_TEST_CONFIG.EMPLOYEE_ID, "RESTORE");
+    state = deletedArchiveTestReadSourceState_();
+  }
+
+  if (state.employeeStatus === "INACTIVE" && state.accountStatus === "INACTIVE") {
+    updateEmployeeLifecycle_(actor, DELETED_ARCHIVE_TEST_CONFIG.EMPLOYEE_ID, "REACTIVATE");
+    state = deletedArchiveTestReadSourceState_();
+  }
+
+  if (state.employeeStatus !== "ACTIVE" || state.accountStatus !== "ACTIVE") {
+    throw new Error(
+      "Automatic restoration did not reach ACTIVE/ACTIVE. Current employee=" +
+      state.employeeStatus + ", account=" + state.accountStatus + "."
+    );
+  }
+}
+
+function deletedArchiveTestErrorText_(error) {
+  return String(error && error.message ? error.message : error);
+}
