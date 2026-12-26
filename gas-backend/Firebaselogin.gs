@@ -237,29 +237,3 @@ function firebaseLogin_(idToken) {
     user: user
   };
 }
-
-
-/**
- * Resolves an employee Position_ID to its human-readable Position_Title.
- * Returns an empty string when no position is assigned or found.
- */
-function getPositionTitle_(positionId) {
-  const target = String(positionId || "").trim();
-  if (!target) return "";
-
-  const sheet = getSheet_(APP_CONFIG.SHEETS.POSITIONS);
-  const map = getHeaderMap_(sheet);
-  requireColumns_(map, ["Position_ID", "Position_Title"]);
-
-  const values = sheet.getDataRange().getValues();
-  const matches = [];
-  for (let i = 1; i < values.length; i++) {
-    if (String(values[i][map.Position_ID] || "").trim() === target) {
-      matches.push(String(values[i][map.Position_Title] || "").trim());
-    }
-  }
-  if (matches.length > 1) {
-    throw new Error("Duplicate Position_ID records detected. Please resolve the Positions sheet.");
-  }
-  return matches.length ? matches[0] : "";
-}
