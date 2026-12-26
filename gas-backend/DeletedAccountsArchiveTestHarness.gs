@@ -549,3 +549,310 @@ function deletedArchiveDuplicateTestCountEmployeeSnapshots_(sheet, employeeId) {
   ).length;
 }
 
+
+
+/**
+ * READ-ONLY ACCOUNT / EMPLOYEE / FIREBASE IDENTITY INTEGRITY AUDIT
+ *
+ * Run: getAccountIdentityIntegrityAudit()
+ *
+ * Reads only the Employees and Users sheets. It does not call Firebase,
+ * create/delete identities, change rows, revoke sessions, or write audit logs.
+ * Output intentionally masks email addresses and Firebase UIDs.
+ */
+function getAccountIdentityIntegrityAudit() {
+  const report = {
+    ok: false,
+    readOnly: true,
+    generatedAt: new Date().toISOString(),
+    scope: ["Employees", "Users"],
+    counts: {},
+    findings: {
+      duplicateEmployeeIds: [],
+      duplicateEmployeeEmails: [],
+      duplicateUserIds: [],
+      duplicateUserEmails: [],
+      duplicateFirebaseUids: [],
+      employeesWithoutExactlyOneAccount: [],
+      accountsWithoutExactlyOneEmployee: [],
+      employeeAccountEmailMismatches: [],
+      userEmailFieldMismatches: [],
+      archivedOrInactiveAccountsWithFirebaseIdentity: [],
+      permanentlyDeletedEmployeesWithLinkedAccounts: [],
+      accountsMissingFirebaseUid: [],
+      accountsMissingAccountGeneration: []
+    },
+    errors: []
+  };
+
+  try {
+    const employeeSheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+    const userSheet = getUsersSheet_();
+    const employeeMap = getHeaderMap_(employeeSheet);
+    const userMap = getHeaderMap_(userSheet);
+
+    requireColumns_(employeeMap, [
+      "Employee_ID", "Email", "Status", "Permanently_Deleted_At"
+    ]);
+    requireColumns_(userMap, [
+      "User_ID", "Employee_ID", "Role", "Status",
+      "Firebase_UID", "Account_Generation"
+    ]);
+
+    const employeeLastRow = employeeSheet.getLastRow();
+    const userLastRow = userSheet.getLastRow();
+    const employeeRows = employeeLastRow >= 2
+      ? employeeSheet.getRange(2, 1, employeeLastRow - 1, employeeSheet.getLastColumn()).getValues()
+      : [];
+    const userRows = userLastRow >= 2
+      ? userSheet.getRange(2, 1, userLastRow - 1, userSheet.getLastColumn()).getValues()
+      : [];
+
+    const employeeById = Object.create(null);
+    const employeeByEmail = Object.create(null);
+    const userById = Object.create(null);
+    const userByEmployeeId = Object.create(null);
+    const userByEmail = Object.create(null);
+    const userByFirebaseUid = Object.create(null);
+
+    const addIndex = function(index, key, value) {
+      if (!key) return;
+      if (!index[key]) index[key] = [];
+      index[key].push(value);
+    };
+    const maskEmail = function(value) {
+      const email = String(value || "").trim().toLowerCase();
+      const at = email.indexOf("@");
+      if (at < 1) return email ? "[invalid-email]" : "";
+      const local = email.slice(0, at);
+      const domain = email.slice(at + 1);
+      return local.charAt(0) + "***@" + domain;
+    };
+    const shortUid = function(value) {
+      const uid = String(value || "").trim();
+      return uid ? "…" + uid.slice(-6) : "";
+    };
+    const rowRef = function(rowNumber, id, email) {
+      return {
+        row: rowNumber,
+        recordId: id || "",
+        emailMasked: maskEmail(email)
+      };
+    };
+
+    employeeRows.forEach(function(row, index) {
+      const rowNumber = index + 2;
+      const employeeId = normalizeEmployeeId_(row[employeeMap.Employee_ID]);
+      const email = String(row[employeeMap.Email] || "").trim().toLowerCase();
+      if (!employeeId) return;
+      const ref = {
+        row: rowNumber,
+        employeeId: employeeId,
+        email: email,
+        status: normalizeStatus_(row[employeeMap.Status]),
+        permanentlyDeleted: Boolean(row[employeeMap.Permanently_Deleted_At])
+      };
+      addIndex(employeeById, employeeId, ref);
+      addIndex(employeeByEmail, email, ref);
+    });
+
+    userRows.forEach(function(row, index) {
+      const rowNumber = index + 2;
+      const userId = String(row[userMap.User_ID] || "").trim();
+      const employeeId = normalizeEmployeeId_(row[userMap.Employee_ID]);
+      const firebaseUid = String(row[userMap.Firebase_UID] || "").trim();
+      const email = String(
+        (userMap.Email !== undefined ? row[userMap.Email] : "") ||
+        (userMap.Google_Email !== undefined ? row[userMap.Google_Email] : "") ||
+        ""
+      ).trim().toLowerCase();
+      const emailField = userMap.Email !== undefined
+        ? String(row[userMap.Email] || "").trim().toLowerCase() : "";
+      const googleEmailField = userMap.Google_Email !== undefined
+        ? String(row[userMap.Google_Email] || "").trim().toLowerCase() : "";
+      const ref = {
+        row: rowNumber,
+        userId: userId,
+        employeeId: employeeId,
+        email: email,
+        emailField: emailField,
+        googleEmailField: googleEmailField,
+        firebaseUid: firebaseUid,
+        role: normalizeRole_(row[userMap.Role]),
+        status: normalizeStatus_(row[userMap.Status]),
+        accountGeneration: String(row[userMap.Account_Generation] || "").trim()
+      };
+      addIndex(userById, userId, ref);
+      addIndex(userByEmployeeId, employeeId, ref);
+      if (emailField) addIndex(userByEmail, emailField, ref);
+      if (googleEmailField && googleEmailField !== emailField) {
+        addIndex(userByEmail, googleEmailField, ref);
+      }
+      addIndex(userByFirebaseUid, firebaseUid, ref);
+    });
+
+    const duplicateFindings = function(index, makeItem) {
+      Object.keys(index).forEach(function(key) {
+        if (index[key].length > 1) {
+          report.findings[makeItem.name].push(makeItem.build(key, index[key]));
+        }
+      });
+    };
+
+    duplicateFindings(employeeById, {
+      name: "duplicateEmployeeIds",
+      build: function(key, rows) {
+        return { employeeId: key, rows: rows.map(r => rowRef(r.row, r.employeeId, r.email)) };
+      }
+    });
+    duplicateFindings(employeeByEmail, {
+      name: "duplicateEmployeeEmails",
+      build: function(key, rows) {
+        return { emailMasked: maskEmail(key), employees: rows.map(r => rowRef(r.row, r.employeeId, r.email)) };
+      }
+    });
+    duplicateFindings(userById, {
+      name: "duplicateUserIds",
+      build: function(key, rows) {
+        return { userId: key, rows: rows.map(r => ({ row: r.row, employeeId: r.employeeId })) };
+      }
+    });
+    duplicateFindings(userByEmail, {
+      name: "duplicateUserEmails",
+      build: function(key, rows) {
+        const uniqueRows = [];
+        const seen = Object.create(null);
+        rows.forEach(r => {
+          if (!seen[r.row]) { seen[r.row] = true; uniqueRows.push(r); }
+        });
+        return {
+          emailMasked: maskEmail(key),
+          accounts: uniqueRows.map(r => ({ row: r.row, userId: r.userId, employeeId: r.employeeId }))
+        };
+      }
+    });
+    duplicateFindings(userByFirebaseUid, {
+      name: "duplicateFirebaseUids",
+      build: function(key, rows) {
+        return {
+          firebaseUidSuffix: shortUid(key),
+          accounts: rows.map(r => ({ row: r.row, userId: r.userId, employeeId: r.employeeId }))
+        };
+      }
+    });
+
+    employeeRows.forEach(function(row, index) {
+      const rowNumber = index + 2;
+      const employeeId = normalizeEmployeeId_(row[employeeMap.Employee_ID]);
+      if (!employeeId) return;
+      const email = String(row[employeeMap.Email] || "").trim().toLowerCase();
+      const employeeMatches = employeeById[employeeId] || [];
+      if (employeeMatches.length !== 1) return;
+      const linked = userByEmployeeId[employeeId] || [];
+      if (linked.length !== 1) {
+        report.findings.employeesWithoutExactlyOneAccount.push({
+          employeeId: employeeId,
+          employeeRow: rowNumber,
+          accountCount: linked.length,
+          emailMasked: maskEmail(email)
+        });
+        return;
+      }
+      const account = linked[0];
+      if (email && account.email && email !== account.email) {
+        report.findings.employeeAccountEmailMismatches.push({
+          employeeId: employeeId,
+          employeeRow: rowNumber,
+          userId: account.userId,
+          userRow: account.row,
+          employeeEmailMasked: maskEmail(email),
+          accountEmailMasked: maskEmail(account.email)
+        });
+      }
+      if (row[employeeMap.Permanently_Deleted_At]) {
+        report.findings.permanentlyDeletedEmployeesWithLinkedAccounts.push({
+          employeeId: employeeId,
+          employeeRow: rowNumber,
+          userId: account.userId,
+          userRow: account.row,
+          firebaseUidSuffix: shortUid(account.firebaseUid)
+        });
+      }
+    });
+
+    userRows.forEach(function(row, index) {
+      const rowNumber = index + 2;
+      const userId = String(row[userMap.User_ID] || "").trim();
+      const employeeId = normalizeEmployeeId_(row[userMap.Employee_ID]);
+      if (!userId) return;
+      const employeeMatches = employeeById[employeeId] || [];
+      if (employeeMatches.length !== 1) {
+        report.findings.accountsWithoutExactlyOneEmployee.push({
+          userId: userId,
+          userRow: rowNumber,
+          employeeId: employeeId,
+          employeeCount: employeeMatches.length
+        });
+      }
+      const accountEmail = String(
+        (userMap.Email !== undefined ? row[userMap.Email] : "") ||
+        (userMap.Google_Email !== undefined ? row[userMap.Google_Email] : "") ||
+        ""
+      ).trim().toLowerCase();
+      const emailValue = userMap.Email !== undefined
+        ? String(row[userMap.Email] || "").trim().toLowerCase() : "";
+      const googleValue = userMap.Google_Email !== undefined
+        ? String(row[userMap.Google_Email] || "").trim().toLowerCase() : "";
+      if (emailValue && googleValue && emailValue !== googleValue) {
+        report.findings.userEmailFieldMismatches.push({
+          userId: userId,
+          userRow: rowNumber,
+          emailMasked: maskEmail(emailValue),
+          googleEmailMasked: maskEmail(googleValue)
+        });
+      }
+      const firebaseUid = String(row[userMap.Firebase_UID] || "").trim();
+      if (!firebaseUid) {
+        report.findings.accountsMissingFirebaseUid.push({
+          userId: userId, userRow: rowNumber, employeeId: employeeId
+        });
+      }
+      if (!String(row[userMap.Account_Generation] || "").trim()) {
+        report.findings.accountsMissingAccountGeneration.push({
+          userId: userId, userRow: rowNumber, employeeId: employeeId
+        });
+      }
+      const accountStatus = normalizeStatus_(row[userMap.Status]);
+      const employee = employeeMatches.length === 1 ? employeeMatches[0] : null;
+      const employeeStatus = employee ? employee.status : "";
+      if (firebaseUid &&
+          (accountStatus !== "ACTIVE" || (employeeStatus && employeeStatus !== "ACTIVE"))) {
+        report.findings.archivedOrInactiveAccountsWithFirebaseIdentity.push({
+          userId: userId,
+          userRow: rowNumber,
+          employeeId: employeeId,
+          accountStatus: accountStatus,
+          employeeStatus: employeeStatus,
+          firebaseUidSuffix: shortUid(firebaseUid),
+          note: "Identity retained; this is expected under the current lifecycle design, not proof of a defect."
+        });
+      }
+    });
+
+    report.counts.employeeRows = employeeRows.length;
+    report.counts.userRows = userRows.length;
+    report.counts.employeesWithIds = Object.keys(employeeById).length;
+    report.counts.accountsWithIds = Object.keys(userById).length;
+    report.counts.findings = {};
+    Object.keys(report.findings).forEach(function(key) {
+      report.counts.findings[key] = report.findings[key].length;
+    });
+    report.ok = true;
+  } catch (error) {
+    report.errors.push(String(error && error.message ? error.message : error));
+  }
+
+  Logger.log("STIKI ACCOUNT IDENTITY INTEGRITY AUDIT (READ ONLY)");
+  Logger.log(JSON.stringify(report, null, 2));
+  return report;
+}
