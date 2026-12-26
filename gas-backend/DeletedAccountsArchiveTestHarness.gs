@@ -784,12 +784,17 @@ function getAccountIdentityIntegrityAudit() {
       const rowNumber = index + 2;
       const userId = String(row[userMap.User_ID] || "").trim();
       const employeeId = normalizeEmployeeId_(row[userMap.Employee_ID]);
+      const role = normalizeRole_(row[userMap.Role]);
       if (!userId) return;
       const employeeMatches = employeeById[employeeId] || [];
-      if (employeeMatches.length !== 1) {
+      // Employee-role accounts must link to exactly one employee. Non-employee
+      // roles may legitimately be standalone; if they carry an Employee_ID,
+      // that reference must still resolve exactly once.
+      if ((role === "EMPLOYEE" || employeeId) && employeeMatches.length !== 1) {
         report.findings.accountsWithoutExactlyOneEmployee.push({
           userId: userId,
           userRow: rowNumber,
+          role: role,
           employeeId: employeeId,
           employeeCount: employeeMatches.length
         });
