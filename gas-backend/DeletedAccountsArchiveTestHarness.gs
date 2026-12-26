@@ -320,3 +320,232 @@ function deletedArchiveTestRestoreActive_(actor) {
 function deletedArchiveTestErrorText_(error) {
   return String(error && error.message ? error.message : error);
 }
+
+/**
+ * DUPLICATE PROTECTION TEST
+ *
+ * Uses the already-verified EMP-003 snapshot created by the controlled test.
+ * READ-ONLY FIRST:
+ *   getDeletedAccountsArchiveDuplicateTestPreflight()
+ *
+ * CONTROLLED TEST (only after preflight passes):
+ *   runDeletedAccountsArchiveDuplicateProtectionTest()
+ *
+ * The controlled test temporarily deactivates and archives EMP-003, attempts
+ * another snapshot with a fresh Deletion_Job_ID, expects the Employee_ID
+ * duplicate guard to reject it, and restores the employee/account to ACTIVE.
+ * It does not delete archive rows, source rows, Firebase identities, payroll,
+ * attendance, or sessions. Deactivation revokes active sessions; a fresh login
+ * will be required afterward.
+ */
+function getDeletedAccountsArchiveDuplicateTestPreflight() {
+  const cfg = DELETED_ARCHIVE_TEST_CONFIG;
+  const report = {
+    ok: false,
+    readOnly: true,
+    employeeId: cfg.EMPLOYEE_ID,
+    userId: cfg.USER_ID,
+    existingArchiveRecordId: "d44145a5-d5e6-4921-8eb9-bf6b315d0152",
+    checks: {},
+    errors: []
+  };
+
+  try {
+    const actor = requireDeveloper_({
+      userId: cfg.ACTOR_USER_ID,
+      role: cfg.ACTOR_ROLE
+    });
+    report.checks.developerActorActive = Boolean(
+      actor && actor.userId === cfg.ACTOR_USER_ID &&
+      normalizeRole_(actor.role) === "DEVELOPER"
+    );
+
+    const state = deletedArchiveTestReadSourceState_();
+    report.checks.employeeFoundExactlyOnce = state.employeeFoundExactlyOnce === true;
+    report.checks.userFoundExactlyOnce = state.userFoundExactlyOnce === true;
+    report.checks.employeeIdMatches = state.employeeId === cfg.EMPLOYEE_ID;
+    report.checks.userIdMatches = state.userId === cfg.USER_ID;
+    report.checks.employeeIsActive = state.employeeStatus === "ACTIVE";
+    report.checks.accountIsActive = state.accountStatus === "ACTIVE";
+    report.checks.accountRoleIsEmployee = state.role === "EMPLOYEE";
+    report.checks.emailMatchesExpected = state.email.toLowerCase() === cfg.EMAIL;
+    report.checks.firebaseUidMatchesExpected = state.firebaseUid === cfg.FIREBASE_UID;
+    report.checks.accountGenerationMatchesExpected =
+      state.accountGeneration === cfg.ACCOUNT_GENERATION;
+    report.checks.employeeNotPermanentlyDeleted = !state.permanentlyDeleted;
+
+    const archiveStatus = getDeletedAccountsArchiveStatus();
+    report.checks.archiveReady = Boolean(
+      archiveStatus && archiveStatus.ok && archiveStatus.readyForSnapshots &&
+      archiveStatus.propertyMatchesExpectedArchive && archiveStatus.idsAreDistinct
+    );
+
+    const archive = openVerifiedDeletedAccountsArchive_();
+    const profileSheet = archive.getSheetByName(
+      DELETED_ACCOUNTS_ARCHIVE_CONFIG.PROFILE_SHEET
+    );
+    const existing = deletedArchiveFindUniqueRecord_(
+      profileSheet, "Employee_ID", cfg.EMPLOYEE_ID
+    );
+    report.checks.existingSnapshotFound = Boolean(existing);
+    report.checks.existingSnapshotRecordIdMatches = Boolean(
+      existing && String(existing.values[existing.map.Archive_Record_ID] || "").trim() ===
+        report.existingArchiveRecordId
+    );
+    report.checks.existingSnapshotVerified = Boolean(
+      existing && String(existing.values[existing.map.Verification_Status] || "").trim() ===
+        "VERIFIED"
+    );
+    report.checks.exactlyOneSnapshotExists =
+      deletedArchiveDuplicateTestCountEmployeeSnapshots_(profileSheet, cfg.EMPLOYEE_ID) === 1;
+
+    report.ok = Object.keys(report.checks).every(k => report.checks[k] === true);
+    if (!report.ok) {
+      report.errors.push(
+        "Preflight failed. Do not run the duplicate test; inspect the failed checks."
+      );
+    }
+  } catch (error) {
+    report.errors.push(deletedArchiveTestErrorText_(error));
+  }
+
+  Logger.log("STIKI ARCHIVE DUPLICATE TEST PREFLIGHT");
+  Logger.log(JSON.stringify(report, null, 2));
+  return report;
+}
+
+function runDeletedAccountsArchiveDuplicateProtectionTest() {
+  const cfg = DELETED_ARCHIVE_TEST_CONFIG;
+  const preflight = getDeletedAccountsArchiveDuplicateTestPreflight();
+  if (!preflight.ok) {
+    throw new Error("Duplicate-test preflight did not pass. No lifecycle changes were made.");
+  }
+
+  const actorRecord = requireDeveloper_({
+    userId: cfg.ACTOR_USER_ID,
+    role: cfg.ACTOR_ROLE
+  });
+  const actor = {
+    userId: actorRecord.userId,
+    role: normalizeRole_(actorRecord.role)
+  };
+
+  const archive = openVerifiedDeletedAccountsArchive_();
+  const profileSheet = archive.getSheetByName(
+    DELETED_ACCOUNTS_ARCHIVE_CONFIG.PROFILE_SHEET
+  );
+  const originalSnapshot = deletedArchiveFindUniqueRecord_(
+    profileSheet, "Employee_ID", cfg.EMPLOYEE_ID
+  );
+  const originalRecordId = String(
+    originalSnapshot.values[originalSnapshot.map.Archive_Record_ID] || ""
+  ).trim();
+  const countBefore = deletedArchiveDuplicateTestCountEmployeeSnapshots_(
+    profileSheet, cfg.EMPLOYEE_ID
+  );
+
+  let duplicateRejected = false;
+  let duplicateError = "";
+  let primaryError = "";
+  let cleanupError = "";
+
+  try {
+    updateEmployeeLifecycle_(actor, cfg.EMPLOYEE_ID, "DEACTIVATE");
+    deletedArchiveTestAssertStatuses_("INACTIVE", "INACTIVE");
+
+    updateEmployeeLifecycle_(actor, cfg.EMPLOYEE_ID, "ARCHIVE");
+    deletedArchiveTestAssertStatuses_("ARCHIVED", "INACTIVE");
+
+    try {
+      createDeletedAccountArchiveSnapshot_(
+        actor,
+        cfg.EMPLOYEE_ID,
+        "STIKI-DUPLICATE-TEST-" + Utilities.getUuid()
+      );
+    } catch (error) {
+      duplicateError = deletedArchiveTestErrorText_(error);
+      duplicateRejected = duplicateError.indexOf(
+        "An archive snapshot already exists for this Employee ID or Deletion Job ID."
+      ) !== -1;
+      if (!duplicateRejected) throw error;
+    }
+
+    if (!duplicateRejected) {
+      throw new Error(
+        "Duplicate snapshot attempt was not rejected. Do not retry; inspect the archive immediately."
+      );
+    }
+  } catch (error) {
+    primaryError = deletedArchiveTestErrorText_(error);
+  } finally {
+    try {
+      deletedArchiveTestRestoreActive_(actor);
+    } catch (error) {
+      cleanupError = deletedArchiveTestErrorText_(error);
+    }
+  }
+
+  const finalState = deletedArchiveTestReadSourceState_();
+  const countAfter = deletedArchiveDuplicateTestCountEmployeeSnapshots_(
+    profileSheet, cfg.EMPLOYEE_ID
+  );
+  let finalRecordId = "";
+  if (countAfter === 1) {
+    const finalSnapshot = deletedArchiveFindUniqueRecord_(
+      profileSheet, "Employee_ID", cfg.EMPLOYEE_ID
+    );
+    finalRecordId = finalSnapshot
+      ? String(finalSnapshot.values[finalSnapshot.map.Archive_Record_ID] || "").trim()
+      : "";
+  }
+  const restoredActive = finalState.employeeStatus === "ACTIVE" &&
+    finalState.accountStatus === "ACTIVE";
+  const originalSnapshotPreserved = countAfter === countBefore &&
+    countAfter === 1 && finalRecordId === originalRecordId;
+
+  const result = {
+    ok: !primaryError && !cleanupError && duplicateRejected && restoredActive &&
+      originalSnapshotPreserved,
+    employeeId: cfg.EMPLOYEE_ID,
+    userId: cfg.USER_ID,
+    duplicateRejected: duplicateRejected,
+    duplicateError: duplicateError,
+    snapshotCountBefore: countBefore,
+    snapshotCountAfter: countAfter,
+    originalArchiveRecordId: originalRecordId,
+    finalArchiveRecordId: finalRecordId,
+    originalSnapshotPreserved: originalSnapshotPreserved,
+    finalEmployeeStatus: finalState.employeeStatus,
+    finalAccountStatus: finalState.accountStatus,
+    sessionsWereRevokedByDeactivation: true,
+    freshLoginRequired: true,
+    sourceRowsDeleted: false,
+    firebaseIdentityDeleted: false,
+    payrollOrAttendanceChanged: false,
+    primaryError: primaryError,
+    cleanupError: cleanupError
+  };
+
+  Logger.log("STIKI ARCHIVE DUPLICATE PROTECTION TEST RESULT");
+  Logger.log(JSON.stringify(result, null, 2));
+
+  if (!result.ok) {
+    throw new Error(
+      "Duplicate protection test did not fully pass. Review the result and current account/archive state; do not retry automatically."
+    );
+  }
+  return result;
+}
+
+function deletedArchiveDuplicateTestCountEmployeeSnapshots_(sheet, employeeId) {
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Employee_ID"]);
+  const lastRow = sheet.getLastRow();
+  if (lastRow < 2) return 0;
+  const values = sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues();
+  const target = String(employeeId || "").trim().toUpperCase();
+  return values.filter(row =>
+    String(row[map.Employee_ID] || "").trim().toUpperCase() === target
+  ).length;
+}
+
