@@ -171,6 +171,68 @@ function configureDeletedAccountsArchive() {
   return result;
 }
 
+
+/**
+ * Creates only the Account_Deletion_Ledger tab in the existing archive.
+ * Does not rewrite Archive_Readme, change Script Properties, or alter existing rows.
+ */
+function configureAccountDeletionLedger() {
+  const cfg = DELETED_ACCOUNTS_ARCHIVE_CONFIG;
+  if (cfg.EXPECTED_ARCHIVE_ID === cfg.ACTIVE_DATABASE_ID) {
+    throw new Error("Safety check failed: deletion ledger archive matches the active database.");
+  }
+  const properties = PropertiesService.getScriptProperties();
+  const configuredId = properties.getProperty(cfg.PROPERTY_KEY) || "";
+  const historicalId = properties.getProperty(cfg.EXISTING_HISTORICAL_ARCHIVE_PROPERTY_KEY) || "";
+  if (configuredId !== cfg.EXPECTED_ARCHIVE_ID) {
+    throw new Error("Deleted Accounts Archive is not configured to the expected spreadsheet. No changes were made.");
+  }
+  if (configuredId === cfg.ACTIVE_DATABASE_ID || (historicalId && configuredId === historicalId)) {
+    throw new Error("Safety check failed: archive spreadsheet IDs are not distinct.");
+  }
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    const archive = SpreadsheetApp.openById(cfg.EXPECTED_ARCHIVE_ID);
+    if (archive.getId() !== cfg.EXPECTED_ARCHIVE_ID) {
+      throw new Error("Unexpected archive spreadsheet opened. No changes were made.");
+    }
+    verifyDeletedArchiveHeaders_(archive.getSheetByName(cfg.PROFILE_SHEET), DELETED_ACCOUNT_PROFILE_HEADERS);
+    verifyDeletedArchiveHeaders_(archive.getSheetByName(cfg.ACCESS_LOG_SHEET), DELETED_ACCOUNT_ACCESS_HEADERS);
+
+    const existing = archive.getSheetByName(cfg.DELETION_LEDGER_SHEET);
+    if (existing) {
+      verifyDeletedArchiveHeaders_(existing, ACCOUNT_DELETION_LEDGER_HEADERS);
+    } else {
+      const created = archive.insertSheet(cfg.DELETION_LEDGER_SHEET);
+      created.getRange(1, 1, 1, ACCOUNT_DELETION_LEDGER_HEADERS.length)
+        .setValues([ACCOUNT_DELETION_LEDGER_HEADERS]);
+      created.setFrozenRows(1);
+      created.autoResizeColumns(1, ACCOUNT_DELETION_LEDGER_HEADERS.length);
+    }
+    SpreadsheetApp.flush();
+
+    const verified = SpreadsheetApp.openById(cfg.EXPECTED_ARCHIVE_ID);
+    verifyDeletedArchiveHeaders_(verified.getSheetByName(cfg.DELETION_LEDGER_SHEET), ACCOUNT_DELETION_LEDGER_HEADERS);
+    const result = {
+      ok: true,
+      created: !existing,
+      sheetName: cfg.DELETION_LEDGER_SHEET,
+      headersVerified: true,
+      rowsAdded: 0,
+      existingArchiveRecordsChanged: 0,
+      activeDatabaseChanged: false,
+      firebaseIdentitiesChanged: 0
+    };
+    Logger.log("STIKI ACCOUNT DELETION LEDGER SETUP");
+    Logger.log(JSON.stringify(result, null, 2));
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /**
  * INTERNAL SNAPSHOT WRITER — not exposed through the public API.
  *
