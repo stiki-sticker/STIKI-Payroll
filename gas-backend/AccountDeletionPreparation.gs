@@ -190,3 +190,170 @@ function inspectAccountDeletionPreflight_(actor, employeeId) {
 
   return result;
 }
+
+/**
+ * PHASE 2 — Creates a pending deletion job in the existing archive ledger.
+ *
+ * Manual Apps Script editor operation only. This function is NOT routed
+ * through the public API and does NOT delete Firebase or STIKI records.
+ *
+ * Usage:
+ *   prepareAccountDeletion("EMP-003")
+ *
+ * The Developer identity is resolved server-side as STIKI-0001.
+ */
+function prepareAccountDeletion(employeeId) {
+  const id = normalizeEmployeeId_(employeeId);
+  if (!id) throw new Error("Employee ID is required.");
+
+  const developer = getUserById_("STIKI-0001");
+  if (!developer) throw new Error("Developer account STIKI-0001 was not found.");
+  const actor = { userId: developer.userId, role: developer.role };
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
+  try {
+    // Recheck all Phase 1 prerequisites while holding the same script lock
+    // used to protect the one-time ledger insert.
+    const preflight = inspectAccountDeletionPreflight_(actor, id);
+    if (!preflight.ok || preflight.eligibleForPreparation !== true) {
+      throw new Error("Employee did not pass deletion preflight. No ledger row was written.");
+    }
+
+    const archive = openVerifiedDeletedAccountsArchive_();
+    const ledgerSheet = archive.getSheetByName(
+      DELETED_ACCOUNTS_ARCHIVE_CONFIG.DELETION_LEDGER_SHEET
+    );
+
+    // Re-read the source identity under lock; do not trust data from a prior run.
+    const employee = deletedArchiveFindUniqueRecord_(
+      getSheet_(APP_CONFIG.SHEETS.EMPLOYEES), "Employee_ID", id
+    );
+    const user = deletedArchiveFindUniqueRecord_(
+      getUsersSheet_(), "Employee_ID", id
+    );
+    const profile = deletedArchiveFindUniqueRecord_(
+      archive.getSheetByName(DELETED_ACCOUNTS_ARCHIVE_CONFIG.PROFILE_SHEET),
+      "Employee_ID",
+      id
+    );
+
+    if (!employee || !user || !profile) {
+      throw new Error("A required employee, account, or archive record is missing. No ledger row was written.");
+    }
+    if (deletedArchiveText_(profile.values[profile.map.Verification_Status]) !== "VERIFIED") {
+      throw new Error("Archive snapshot is not VERIFIED. No ledger row was written.");
+    }
+
+    const userMap = user.map;
+    const userValues = user.values;
+    const userId = deletedArchiveText_(userValues[userMap.User_ID]);
+    const accountGeneration = deletedArchiveText_(userValues[userMap.Account_Generation]);
+    const firebaseUid = deletedArchiveText_(userValues[userMap.Firebase_UID]);
+    const archiveRecordId = deletedArchiveText_(
+      profile.values[profile.map.Archive_Record_ID]
+    );
+
+    if (!userId || !accountGeneration || !firebaseUid || !archiveRecordId) {
+      throw new Error("A required account identity or archive reference is blank. No ledger row was written.");
+    }
+
+    // Enforce uniqueness on both Employee_ID and generated Deletion_Job_ID.
+    if (deletedArchiveFindUniqueRecord_(ledgerSheet, "Employee_ID", id)) {
+      throw new Error("A deletion-ledger record already exists for this employee. No new row was written.");
+    }
+
+    const emailValue =
+      userMap.Email !== undefined ? userValues[userMap.Email] :
+      userMap.Google_Email !== undefined ? userValues[userMap.Google_Email] :
+      employee.values[employee.map.Email];
+    const email = deletedArchiveText_(emailValue).toLowerCase();
+    if (!email) {
+      throw new Error("The linked account email is blank. No ledger row was written.");
+    }
+
+    const jobId = Utilities.getUuid();
+    if (deletedArchiveFindUniqueRecord_(ledgerSheet, "Deletion_Job_ID", jobId)) {
+      throw new Error("Generated Deletion Job ID collision. No ledger row was written.");
+    }
+
+    const now = new Date();
+    const rowObject = {
+      Deletion_Job_ID: jobId,
+      Employee_ID: id,
+      User_ID: userId,
+      Account_Generation: accountGeneration,
+      Firebase_UID: firebaseUid,
+      Email: email,
+      Deletion_Status: "PENDING_FIREBASE_CLEANUP",
+      Firebase_Cleanup_Status: "PENDING",
+      Archive_Record_ID: archiveRecordId,
+      Requested_By: actor.userId,
+      Requested_At: now,
+      Firebase_Verified_At: "",
+      Completed_At: "",
+      Email_Reuse_Allowed: false,
+      Last_Error: "",
+      Updated_At: now,
+      Notes: "Phase 2 preparation only. No Firebase identity or STIKI source record has been deleted."
+    };
+
+    const headers = ACCOUNT_DELETION_LEDGER_HEADERS;
+    verifyDeletedArchiveHeaders_(ledgerSheet, headers);
+    ledgerSheet.appendRow(headers.map(header =>
+      rowObject[header] === undefined ? "" : rowObject[header]
+    ));
+    SpreadsheetApp.flush();
+
+    // Read-back verification: if this fails, leave the row for manual review;
+    // never attempt an automatic destructive rollback of an uncertain write.
+    const saved = deletedArchiveFindUniqueRecord_(
+      ledgerSheet, "Deletion_Job_ID", jobId
+    );
+    if (!saved) {
+      throw new Error("Ledger write read-back failed. Do not retry until the ledger is inspected.");
+    }
+
+    const savedValues = saved.values;
+    const savedMap = saved.map;
+    const verified =
+      deletedArchiveText_(savedValues[savedMap.Employee_ID]) === id &&
+      deletedArchiveText_(savedValues[savedMap.User_ID]) === userId &&
+      deletedArchiveText_(savedValues[savedMap.Account_Generation]) === accountGeneration &&
+      deletedArchiveText_(savedValues[savedMap.Firebase_UID]) === firebaseUid &&
+      deletedArchiveText_(savedValues[savedMap.Archive_Record_ID]) === archiveRecordId &&
+      deletedArchiveText_(savedValues[savedMap.Deletion_Status]) === "PENDING_FIREBASE_CLEANUP" &&
+      deletedArchiveText_(savedValues[savedMap.Firebase_Cleanup_Status]) === "PENDING" &&
+      deletedArchiveText_(savedValues[savedMap.Email]).toLowerCase() === email &&
+      savedValues[savedMap.Email_Reuse_Allowed] === false;
+
+    if (!verified) {
+      throw new Error("Ledger row was written but read-back verification failed. Keep the row and investigate; do not retry.");
+    }
+
+    const result = {
+      ok: true,
+      phase: 2,
+      prepared: true,
+      readBackVerified: true,
+      employeeId: id,
+      deletionJobId: jobId,
+      deletionStatus: "PENDING_FIREBASE_CLEANUP",
+      firebaseCleanupStatus: "PENDING",
+      archiveRecordId: archiveRecordId,
+      emailReuseAllowed: false,
+      ledgerRowsAdded: 1,
+      sourceRecordsChanged: 0,
+      firebaseIdentitiesChanged: 0,
+      sessionsChanged: 0,
+      payrollOrAttendanceChanged: false,
+      nextStep: "Independent Firebase identity verification and cleanup implementation; no deletion has occurred."
+    };
+
+    Logger.log("STIKI ACCOUNT DELETION PREPARATION (PHASE 2)");
+    Logger.log(JSON.stringify(result, null, 2));
+    return result;
+  } finally {
+    lock.releaseLock();
+  }
+}
