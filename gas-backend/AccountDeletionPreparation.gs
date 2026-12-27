@@ -1,22 +1,21 @@
 /**
- * STIKI Payroll - Account Deletion Preparation (Phase 1)
+ * STIKI Payroll - Account Deletion Preparation (Phases 1 and 2)
  *
- * READ-ONLY FOUNDATION.
- * This module does not delete Firebase identities, modify active records,
- * write the deletion ledger, or expose a public API action.
+ * Phase 1 is read-only and verifies deletion prerequisites.
+ * Phase 2 writes one pending job to the existing deletion ledger after
+ * repeating those checks under a script lock.
  *
- * It verifies that an archived employee is eligible for a later controlled
- * deletion workflow and that a matching, SHA-256-verified archive snapshot
- * already exists.
+ * This module does NOT delete Firebase identities, modify employee or user
+ * source records, change sessions, alter payroll or attendance, or expose
+ * a public API action.
  */
 
 /**
  * Manual Apps Script editor diagnostic.
  *
  * Run with:
- *   runAccountDeletionPreflight("EMP-xxx", "STIKI-0001")
+ *   runAccountDeletionPreflight()
  *
- * The second argument is the Developer's STIKI User_ID, not a password.
  * This function is intentionally read-only.
  */
 function runAccountDeletionPreflight() {
