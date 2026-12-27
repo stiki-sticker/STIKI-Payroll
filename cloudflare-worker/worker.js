@@ -10,11 +10,13 @@
  * Protected administration is routed through authenticated GAS actions.
  * Permanent employee deletion is intentionally disabled pending archive integration.
  *
- * Secrets:
+ * Secrets / bindings:
  * env.STIKI_RANDOM_SECRET
  * env.STIKI_API_BRIDGE_SECRET
+ * env.STIKI_FIREBASE_ADMIN (Google Workload Identity federation)
  *
- * Firebase administrative deletion is intentionally not exposed by this Worker.
+ * Firebase access in this phase is limited to read-only identity lookup.
+ * No Firebase deletion or STIKI record deletion action is exposed.
  */
 
 const GAS_API_URL =
@@ -51,7 +53,8 @@ const API_ACTIONS = [
   "saveWorkSchedule",
   "bulkSaveWorkSchedule",
   "getArchiveStatus",
-  "runArchiveNow"
+  "runArchiveNow",
+  "authorizeFirebaseIdentityVerification"
 ];
 
 function jsonResponse(data, status, headers) {
@@ -62,6 +65,129 @@ function jsonResponse(data, status, headers) {
       ...(headers || {})
     }
   });
+}
+
+const FIREBASE_PROJECT_ID = "stiki-payroll";
+
+/**
+ * Performs a Firebase Identity Toolkit accounts:lookup request using the
+ * existing Google Workload Identity federation binding.
+ *
+ * The Firebase UID must come only from the GAS authorization response.
+ * This helper never deletes, disables, or updates a Firebase identity.
+ */
+async function lookupFirebaseIdentityReadOnly_(env, firebaseUid) {
+  const uid = String(firebaseUid || "").trim();
+  if (!uid || uid.length > 128) {
+    throw new Error("GAS returned an invalid Firebase identity reference.");
+  }
+  if (!env.STIKI_FIREBASE_ADMIN ||
+      typeof env.STIKI_FIREBASE_ADMIN.fetch !== "function") {
+    throw new Error("Firebase read-only identity verification is not configured.");
+  }
+
+  const endpoint =
+    "https://identitytoolkit.googleapis.com/v1/projects/" +
+    FIREBASE_PROJECT_ID +
+    "/accounts:lookup";
+
+  const response = await env.STIKI_FIREBASE_ADMIN.fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ localId: [uid] })
+  });
+
+  const responseText = await response.text();
+  let data;
+  try {
+    data = responseText ? JSON.parse(responseText) : {};
+  } catch (error) {
+    throw new Error("Firebase returned an unreadable identity lookup response.");
+  }
+
+  if (!response.ok) {
+    const firebaseError = String(data?.error?.message || "");
+    if (firebaseError === "USER_NOT_FOUND") {
+      return { exists: false, verified: true };
+    }
+    // Do not leak provider response details, UIDs, or account information.
+    throw new Error("Firebase identity lookup failed; no account state was changed.");
+  }
+
+  const users = Array.isArray(data.users) ? data.users : [];
+  const exactMatches = users.filter(user =>
+    String(user?.localId || "") === uid
+  );
+
+  if (exactMatches.length !== 1) {
+    if (users.length === 0) {
+      return { exists: false, verified: true };
+    }
+    throw new Error("Firebase identity lookup returned an unexpected result.");
+  }
+
+  return {
+    exists: true,
+    verified: true,
+    emailVerified: exactMatches[0].emailVerified === true,
+    disabled: exactMatches[0].disabled === true
+  };
+}
+
+async function authorizeAndLookupFirebaseIdentity_(env, requestBody) {
+  const jobId = String(requestBody?.deletionJobId || "").trim();
+  const sessionToken = String(requestBody?.sessionToken || "").trim();
+
+  if (!jobId || jobId.length > 120 || !sessionToken || sessionToken.length > 2048) {
+    throw new Error("A valid session and deletion job ID are required.");
+  }
+
+  // GAS independently authenticates the session, checks Developer role,
+  // validates the ledger/archive/current account, and supplies the UID.
+  const authorization = await callGas_(env, {
+    action: "authorizeFirebaseIdentityVerification",
+    sessionToken: sessionToken,
+    deletionJobId: jobId
+  });
+
+  if (
+    authorization.authorized !== true ||
+    authorization.readOnly !== true ||
+    authorization.purpose !== "FIREBASE_IDENTITY_EXISTENCE_VERIFICATION" ||
+    authorization.deletionJobId !== jobId ||
+    !authorization.firebaseUid
+  ) {
+    throw new Error("STIKI authorization did not approve this Firebase lookup.");
+  }
+
+  const lookup = await lookupFirebaseIdentityReadOnly_(
+    env,
+    authorization.firebaseUid
+  );
+
+  // Never return the Firebase UID, email, or raw Identity Toolkit response.
+  return {
+    ok: true,
+    phase: "3B",
+    readOnly: true,
+    verified: lookup.verified,
+    firebaseIdentityExists: lookup.exists,
+    firebaseEmailVerified: lookup.exists ? lookup.emailVerified : null,
+    firebaseAccountDisabled: lookup.exists ? lookup.disabled : null,
+    deletionJobId: authorization.deletionJobId,
+    employeeId: authorization.employeeId,
+    userId: authorization.userId,
+    archiveRecordId: authorization.archiveRecordId,
+    deletionStatus: authorization.deletionStatus,
+    firebaseCleanupStatus: authorization.firebaseCleanupStatus,
+    authorizedBy: authorization.authorizedBy,
+    sourceRecordsChanged: 0,
+    ledgerRowsChanged: 0,
+    firebaseIdentitiesChanged: 0,
+    sessionsChanged: 0,
+    payrollOrAttendanceChanged: false,
+    nextStep: "Read-only identity lookup complete. No Firebase or STIKI account deletion has occurred."
+  };
 }
 
 async function callGas_(env, payload) {
@@ -217,6 +343,22 @@ export default {
         elapsedMs: Math.round(elapsed * 100) / 100,
         hashLength: derived.byteLength * 2
       }, 200);
+    }
+
+    // Phase 3B: authenticated, read-only Firebase identity existence check.
+    // This path performs GAS authorization first and then accounts:lookup only.
+    if (action === "authorizeFirebaseIdentityVerification") {
+      try {
+        const result = await authorizeAndLookupFirebaseIdentity_(env, body);
+        return respond(result, 200);
+      } catch (error) {
+        return respond({
+          ok: false,
+          error: error.backendRejected
+            ? error.message
+            : String(error?.message || "Read-only Firebase verification failed.")
+        }, error.backendRejected ? 400 : 502);
+      }
     }
 
     if (!API_ACTIONS.includes(action)) {
