@@ -160,7 +160,7 @@ function handleFirebaseVerificationEvidenceApiAction_(action, body) {
     }
 
     const user = deletedArchiveFindUniqueRecord_(
-      getUsersSheet_(),
+      getSheet_(APP_CONFIG.SHEETS.USERS),
       "Employee_ID",
       employeeId
     );
