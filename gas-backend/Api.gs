@@ -173,6 +173,11 @@ function dispatchApiAction_(action, body) {
     return handleEmployeeApiAction_(action, body);
   }
 
+  // Read-only authorization for pending Firebase identity verification.
+  if (action === "authorizeFirebaseIdentityVerification") {
+    return handleAccountDeletionVerificationApiAction_(action, body);
+  }
+
   // Existing account-management routes.
   const accountActions = [
     "listUserAccounts",
