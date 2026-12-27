@@ -356,3 +356,12 @@ function prepareAccountDeletion(employeeId) {
     lock.releaseLock();
   }
 }
+
+/**
+ * One-time Apps Script editor runner for the controlled EMP-003 test.
+ * Select this zero-argument function in the editor and click Run.
+ * It creates a pending ledger job only; it does not delete anything.
+ */
+function runAccountDeletionPreparationForEmp003() {
+  return prepareAccountDeletion("EMP-003");
+}
