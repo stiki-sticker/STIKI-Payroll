@@ -205,6 +205,21 @@ function auditAccountDeletionReadinessReadOnly_(actor, deletionJobId) {
       deletedArchiveText_(uv[u.Account_Generation]) === generation &&
       deletedArchiveText_(uv[u.Firebase_UID]) === firebaseUid;
 
+    // Report each identity link independently so a mismatch can be diagnosed
+    // without logging or returning Firebase UID, email, or other secrets.
+    const archiveSnapshotLinkChecks = {
+      deletionJobIdMatches: profileJobId === jobId,
+      employeeIdMatches: profileEmployeeId === employeeId,
+      userIdMatches: profileUserId === userId,
+      accountGenerationMatches: profileGeneration === generation,
+      firebaseUidMatches: Boolean(profileFirebaseUid) &&
+        profileFirebaseUid === firebaseUid
+    };
+    const archiveSnapshotMatchesLedger =
+      Object.keys(archiveSnapshotLinkChecks).every(
+        key => archiveSnapshotLinkChecks[key] === true
+      );
+
     const checks = {
       archiveConfigurationAndHeadersVerified: true,
       uniqueDeletionJobFound: true,
@@ -216,12 +231,7 @@ function auditAccountDeletionReadinessReadOnly_(actor, deletionJobId) {
       uniqueArchiveSnapshotFound: true,
       archiveSnapshotMarkedVerified: profileVerified,
       archiveSnapshotHashMatches: snapshotHashMatches,
-      archiveSnapshotMatchesLedger:
-        profileJobId === jobId &&
-        profileEmployeeId === employeeId &&
-        profileUserId === userId &&
-        profileGeneration === generation &&
-        profileFirebaseUid === firebaseUid,
+      archiveSnapshotMatchesLedger: archiveSnapshotMatchesLedger,
       employeeStillArchived: employeeArchived,
       employeeNotPermanentlyDeleted: employeeNotPermanentlyDeleted,
       linkedUserStillInactiveEmployee: currentAccountMatches,
@@ -243,6 +253,7 @@ function auditAccountDeletionReadinessReadOnly_(actor, deletionJobId) {
       userId: userId,
       archiveRecordId: archiveRecordId,
       checks: checks,
+      archiveSnapshotLinkChecks: archiveSnapshotLinkChecks,
       failedChecks: failedChecks,
       firebaseLookup: {
         phase3BPreviouslyVerified: true,
