@@ -182,11 +182,20 @@ function auditAccountDeletionReadinessReadOnly_(actor, deletionJobId) {
       "Account_Generation", "Firebase_UID"
     ]);
 
-    const userEmailValue =
-      u.Email !== undefined ? uv[u.Email] :
-      u.Google_Email !== undefined ? uv[u.Google_Email] :
-      employee.values[employee.map.Email];
-    const currentEmail = deletedArchiveText_(userEmailValue).toLowerCase();
+    // Match the archive writer's source precedence: Employees.Email first,
+    // then Users.Email, then Users.Google_Email.
+    const employeeEmail = deletedArchiveText_(
+      employee.values[employee.map.Email]
+    );
+    const userEmail = u.Email !== undefined
+      ? deletedArchiveText_(uv[u.Email])
+      : "";
+    const googleEmail = u.Google_Email !== undefined
+      ? deletedArchiveText_(uv[u.Google_Email])
+      : "";
+    const currentEmail = (
+      employeeEmail || userEmail || googleEmail
+    ).toLowerCase();
 
     const currentAccountMatches =
       deletedArchiveText_(uv[u.User_ID]) === userId &&
