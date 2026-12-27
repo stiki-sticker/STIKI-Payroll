@@ -12,11 +12,12 @@
 const DELETED_ACCOUNTS_ARCHIVE_CONFIG = Object.freeze({
   PROPERTY_KEY: "STIKI_DELETED_ACCOUNTS_ARCHIVE_ID",
   EXPECTED_ARCHIVE_ID: "1KQEJMiwKLKy5FP_6S_F0MqVpPlslOqaRr2nDmuPDi8E",
-  ACTIVE_DATABASE_ID: "1GdNZiY_Zvms46CDBejUFyhEkEKJD_oYsCZGZzlxWrc4",
+  ACTIVE_DATABASE_ID: "1GdNZiY_Zvms46CDBejUFyhEkJD_oYsCZGZzlxWrc4",
   EXISTING_HISTORICAL_ARCHIVE_PROPERTY_KEY: "STIKI_ARCHIVE_SPREADSHEET_ID",
   PROFILE_SHEET: "Deleted_Account_Profiles",
   ACCESS_LOG_SHEET: "Archive_Access_Log",
-  README_SHEET: "Archive_Readme"
+  README_SHEET: "Archive_Readme",
+  DELETION_LEDGER_SHEET: "Account_Deletion_Ledger"
 });
 
 const DELETED_ACCOUNT_PROFILE_HEADERS = Object.freeze([
@@ -31,6 +32,14 @@ const DELETED_ACCOUNT_PROFILE_HEADERS = Object.freeze([
 const DELETED_ACCOUNT_ACCESS_HEADERS = Object.freeze([
   "Access_ID", "Timestamp", "Actor_User_ID", "Actor_Role", "Action",
   "Archive_Record_ID", "Employee_ID", "Details"
+]);
+
+// Operational deletion state only; never store credentials or tokens.
+const ACCOUNT_DELETION_LEDGER_HEADERS = Object.freeze([
+  "Deletion_Job_ID", "Employee_ID", "User_ID", "Account_Generation",
+  "Firebase_UID", "Email", "Deletion_Status", "Firebase_Cleanup_Status",
+  "Archive_Record_ID", "Requested_By", "Requested_At", "Firebase_Verified_At",
+  "Completed_At", "Email_Reuse_Allowed", "Last_Error", "Updated_At", "Notes"
 ]);
 
 const DELETED_ACCOUNT_SOURCE_EMPLOYEE_FIELDS = Object.freeze([
@@ -59,6 +68,8 @@ function getDeletedAccountsArchiveStatus() {
     accessLogSheetExists: false,
     profileHeadersVerified: false,
     accessLogHeadersVerified: false,
+    deletionLedgerSheetExists: false,
+    deletionLedgerHeadersVerified: false,
     diagnosticError: ""
   };
 
@@ -68,10 +79,13 @@ function getDeletedAccountsArchiveStatus() {
       result.archiveAccessible = archive.getId() === configuredId;
       const profile = archive.getSheetByName(cfg.PROFILE_SHEET);
       const accessLog = archive.getSheetByName(cfg.ACCESS_LOG_SHEET);
+      const deletionLedger = archive.getSheetByName(cfg.DELETION_LEDGER_SHEET);
       result.profileSheetExists = Boolean(profile);
       result.accessLogSheetExists = Boolean(accessLog);
       result.profileHeadersVerified = Boolean(profile && deletedArchiveHeadersMatch_(profile, DELETED_ACCOUNT_PROFILE_HEADERS));
       result.accessLogHeadersVerified = Boolean(accessLog && deletedArchiveHeadersMatch_(accessLog, DELETED_ACCOUNT_ACCESS_HEADERS));
+      result.deletionLedgerSheetExists = Boolean(deletionLedger);
+      result.deletionLedgerHeadersVerified = Boolean(deletionLedger && deletedArchiveHeadersMatch_(deletionLedger, ACCOUNT_DELETION_LEDGER_HEADERS));
     } catch (error) {
       result.diagnosticError = deletedArchiveErrorText_(error);
     }
@@ -81,7 +95,8 @@ function getDeletedAccountsArchiveStatus() {
     result.propertyMatchesExpectedArchive && result.idsAreDistinct &&
     result.archiveAccessible && result.profileSheetExists &&
     result.accessLogSheetExists && result.profileHeadersVerified &&
-    result.accessLogHeadersVerified
+    result.accessLogHeadersVerified && result.deletionLedgerSheetExists &&
+    result.deletionLedgerHeadersVerified
   );
   result.readyForSnapshots = result.readyForArchiveSetup;
   Logger.log("STIKI DELETED ACCOUNTS ARCHIVE STATUS");
@@ -116,6 +131,7 @@ function configureDeletedAccountsArchive() {
 
   ensureDeletedArchiveSheet_(archive, cfg.PROFILE_SHEET, DELETED_ACCOUNT_PROFILE_HEADERS);
   ensureDeletedArchiveSheet_(archive, cfg.ACCESS_LOG_SHEET, DELETED_ACCOUNT_ACCESS_HEADERS);
+  ensureDeletedArchiveSheet_(archive, cfg.DELETION_LEDGER_SHEET, ACCOUNT_DELETION_LEDGER_HEADERS);
 
   let readme = archive.getSheetByName(cfg.README_SHEET);
   if (!readme) readme = archive.insertSheet(cfg.README_SHEET);
@@ -127,6 +143,8 @@ function configureDeletedAccountsArchive() {
     ["Purpose", "Profile snapshot archive only; payroll and attendance history remain in the active database."],
     ["Credentials", "Never store passwords, password hashes, salts, session tokens, or API secrets here."],
     ["Deletion Safety", "No profile may be scrubbed until archive read-back verification succeeds."],
+    ["Deletion Ledger", "Account_Deletion_Ledger tracks deletion job state, Firebase cleanup verification, and email reuse eligibility. It contains no passwords, hashes, salts, session tokens, or API secrets."],
+    ["Email Reuse", "An email is not reusable until Firebase identity deletion is independently verified and the deletion workflow is completed."],
     ["Access", "Restrict Google Sheets sharing to authorized Developers only."]
   ];
   readme.clearContents();
@@ -138,6 +156,7 @@ function configureDeletedAccountsArchive() {
   const verified = SpreadsheetApp.openById(cfg.EXPECTED_ARCHIVE_ID);
   verifyDeletedArchiveHeaders_(verified.getSheetByName(cfg.PROFILE_SHEET), DELETED_ACCOUNT_PROFILE_HEADERS);
   verifyDeletedArchiveHeaders_(verified.getSheetByName(cfg.ACCESS_LOG_SHEET), DELETED_ACCOUNT_ACCESS_HEADERS);
+  verifyDeletedArchiveHeaders_(verified.getSheetByName(cfg.DELETION_LEDGER_SHEET), ACCOUNT_DELETION_LEDGER_HEADERS);
   properties.setProperty(cfg.PROPERTY_KEY, verified.getId());
 
   const result = {
@@ -145,6 +164,7 @@ function configureDeletedAccountsArchive() {
     archiveUrl: verified.getUrl(), activeDatabaseId: active.getId(),
     historicalArchiveSpreadsheetId: historicalId,
     profileSheet: cfg.PROFILE_SHEET, accessLogSheet: cfg.ACCESS_LOG_SHEET,
+    deletionLedgerSheet: cfg.DELETION_LEDGER_SHEET,
     headersVerified: true, dataCopied: 0, employeeRecordsChanged: 0
   };
   Logger.log(JSON.stringify(result, null, 2));
@@ -318,6 +338,7 @@ function openVerifiedDeletedAccountsArchive_() {
   if (archive.getId() !== cfg.EXPECTED_ARCHIVE_ID) throw new Error("Unexpected archive spreadsheet opened.");
   verifyDeletedArchiveHeaders_(archive.getSheetByName(cfg.PROFILE_SHEET), DELETED_ACCOUNT_PROFILE_HEADERS);
   verifyDeletedArchiveHeaders_(archive.getSheetByName(cfg.ACCESS_LOG_SHEET), DELETED_ACCOUNT_ACCESS_HEADERS);
+  verifyDeletedArchiveHeaders_(archive.getSheetByName(cfg.DELETION_LEDGER_SHEET), ACCOUNT_DELETION_LEDGER_HEADERS);
   return archive;
 }
 
