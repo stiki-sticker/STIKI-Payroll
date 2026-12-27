@@ -178,6 +178,11 @@ function dispatchApiAction_(action, body) {
     return handleAccountDeletionVerificationApiAction_(action, body);
   }
 
+  // Append-only audit evidence for a verified Phase 4C Firebase lookup.
+  if (action === "recordFirebaseIdentityVerificationEvidence") {
+    return handleFirebaseVerificationEvidenceApiAction_(action, body);
+  }
+
   // Existing account-management routes.
   const accountActions = [
     "listUserAccounts",
