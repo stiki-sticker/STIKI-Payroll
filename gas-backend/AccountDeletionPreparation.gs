@@ -19,25 +19,57 @@
  * The second argument is the Developer's STIKI User_ID, not a password.
  * This function is intentionally read-only.
  */
-function runAccountDeletionPreflight(employeeId, developerUserId) {
-  const userId = String(developerUserId || "").trim();
-  if (!userId) {
-    throw new Error("Developer User_ID is required for this read-only diagnostic.");
+function runAccountDeletionPreflight() {
+  const developer = getUserById_("STIKI-0001");
+  if (!developer) throw new Error("Developer account STIKI-0001 was not found.");
+
+  const actor = { userId: developer.userId, role: developer.role };
+  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Employee_ID", "Status", "Permanently_Deleted_At"]);
+
+  const values = sheet.getDataRange().getValues();
+  const archivedIds = [];
+  for (let i = 1; i < values.length; i++) {
+    if (
+      normalizeStatus_(values[i][map.Status]) === "ARCHIVED" &&
+      !values[i][map.Permanently_Deleted_At]
+    ) {
+      archivedIds.push(normalizeEmployeeId_(values[i][map.Employee_ID]));
+    }
   }
 
-  const developer = getUserById_(userId);
-  if (!developer) throw new Error("Developer account was not found.");
+  const results = [];
+  archivedIds.forEach(id => {
+    try {
+      results.push(inspectAccountDeletionPreflight_(actor, id));
+    } catch (error) {
+      results.push({
+        ok: false,
+        employeeId: id,
+        eligibleForPreparation: false,
+        error: String(error && error.message ? error.message : error)
+      });
+    }
+  });
 
-  const result = inspectAccountDeletionPreflight_({
-    userId: developer.userId,
-    role: developer.role
-  }, employeeId);
+  const report = {
+    ok: true,
+    readOnly: true,
+    archivedEmployeesChecked: results.length,
+    eligibleCount: results.filter(item => item.ok && item.eligibleForPreparation).length,
+    blockedCount: results.filter(item => !item.ok).length,
+    results: results,
+    sourceRecordsChanged: 0,
+    ledgerRowsChanged: 0,
+    firebaseIdentitiesChanged: 0,
+    sessionsChanged: 0
+  };
 
   Logger.log("STIKI ACCOUNT DELETION PREFLIGHT (READ ONLY)");
-  Logger.log(JSON.stringify(result, null, 2));
-  return result;
+  Logger.log(JSON.stringify(report, null, 2));
+  return report;
 }
-
 /**
  * Checks all prerequisites for a future deletion-preparation operation.
  * No spreadsheet cells are written and no Firebase or session APIs are called.
