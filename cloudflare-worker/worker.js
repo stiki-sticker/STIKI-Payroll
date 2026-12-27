@@ -165,12 +165,42 @@ async function authorizeAndLookupFirebaseIdentity_(env, requestBody) {
     authorization.firebaseUid
   );
 
+  // Phase 4C: persist the verified lookup outcome in the append-only
+  // Archive_Access_Log. No success is returned unless GAS confirms that
+  // the evidence row was written and read back successfully.
+  const evidence = await callGas_(env, {
+    action: "recordFirebaseIdentityVerificationEvidence",
+    sessionToken: sessionToken,
+    deletionJobId: jobId,
+    firebaseLookupVerified: lookup.verified === true,
+    firebaseIdentityExists: lookup.exists === true,
+    firebaseEmailVerified: lookup.exists ? lookup.emailVerified === true : null,
+    firebaseAccountDisabled: lookup.exists ? lookup.disabled === true : null
+  });
+
+  if (
+    evidence.phase !== "4C" ||
+    evidence.evidenceRecorded !== true ||
+    evidence.readBackVerified !== true ||
+    evidence.readOnlyFirebaseLookup !== true ||
+    evidence.deletionJobId !== jobId ||
+    evidence.firebaseLookupVerified !== true ||
+    evidence.firebaseIdentityExists !== lookup.exists ||
+    typeof evidence.auditRecordId !== "string" ||
+    !evidence.auditRecordId
+  ) {
+    throw new Error("STIKI did not confirm read-back verification evidence; no Phase 4C success was returned.");
+  }
+
   // Never return the Firebase UID, email, or raw Identity Toolkit response.
   return {
     ok: true,
-    phase: "3B",
+    phase: "4C",
     readOnly: true,
     verified: lookup.verified,
+    evidenceRecorded: true,
+    evidenceReadBackVerified: true,
+    auditRecordId: evidence.auditRecordId,
     firebaseIdentityExists: lookup.exists,
     firebaseEmailVerified: lookup.exists ? lookup.emailVerified : null,
     firebaseAccountDisabled: lookup.exists ? lookup.disabled : null,
@@ -183,10 +213,14 @@ async function authorizeAndLookupFirebaseIdentity_(env, requestBody) {
     authorizedBy: authorization.authorizedBy,
     sourceRecordsChanged: 0,
     ledgerRowsChanged: 0,
+    archiveAccessLogRowsAdded: 1,
     firebaseIdentitiesChanged: 0,
     sessionsChanged: 0,
     payrollOrAttendanceChanged: false,
-    nextStep: "Read-only identity lookup complete. No Firebase or STIKI account deletion has occurred."
+    emailReuseAllowed: false,
+    permanentDeletionAuthorized: false,
+    permanentDeletionPerformed: false,
+    nextStep: "Firebase identity lookup was verified and its evidence was recorded. No Firebase or STIKI account deletion has occurred."
   };
 }
 
