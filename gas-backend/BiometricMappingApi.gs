@@ -107,6 +107,7 @@ function saveBiometricMapping_(actor, body) {
   lock.waitLock(15000);
 
   let result;
+  let previousAssignment = null;
   try {
     const employee = biometricMappingFindEmployee_(employeeId);
     if (!employee) throw new Error("The selected STIKI employee was not found.");
@@ -159,6 +160,12 @@ function saveBiometricMapping_(actor, body) {
         throw new Error("A reassignment must start after the existing assignment's effective-from date.");
       }
       const closeDate = biometricMappingAddDays_(effectiveFrom, -1);
+      previousAssignment = {
+        mappingId: String(previous.row[map.Mapping_ID] || ""),
+        employeeId: normalizeEmployeeId_(previous.row[map.Employee_ID]),
+        effectiveFrom: previousStart,
+        effectiveTo: closeDate
+      };
       sheet.getRange(previous.rowNumber, map.Effective_To + 1).setValue(closeDate);
       sheet.getRange(previous.rowNumber, map.Updated_By + 1).setValue(actor.userId);
       sheet.getRange(previous.rowNumber, map.Updated_At + 1).setValue(new Date());
@@ -195,7 +202,8 @@ function saveBiometricMapping_(actor, body) {
       biometricUserId: biometricUserId,
       employeeId: employeeId,
       effectiveFrom: effectiveFrom,
-      effectiveTo: effectiveTo || null
+      effectiveTo: effectiveTo || null,
+      previousAssignment: previousAssignment
     });
 
   return result;
@@ -233,8 +241,10 @@ function deactivateBiometricMapping_(actor, body) {
 
     const now = new Date();
     const effectiveFrom = biometricMappingDate_(match.row[map.Effective_From]);
+    const existingEffectiveTo = biometricMappingDate_(match.row[map.Effective_To]);
     const today = Utilities.formatDate(now, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
-    const effectiveTo = effectiveFrom > today ? effectiveFrom : today;
+    const effectiveTo = existingEffectiveTo ||
+      (effectiveFrom > today ? effectiveFrom : today);
     sheet.getRange(match.rowNumber, map.Status + 1).setValue("INACTIVE");
     sheet.getRange(match.rowNumber, map.Effective_To + 1).setValue(effectiveTo);
     sheet.getRange(match.rowNumber, map.Updated_By + 1).setValue(actor.userId);
