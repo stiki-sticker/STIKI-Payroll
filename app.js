@@ -938,7 +938,7 @@ function addDays(date,count){const d=new Date(date);d.setDate(d.getDate()+count)
 function formatDate(date){return date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");}
 function formatDateLabel(value){return new Date(value+"T12:00:00").toLocaleDateString("en-PH",{month:"short",day:"numeric",year:"numeric"});}
 
-async async function renderBiometricMappingPage() {
+async function renderBiometricMappingPage() {
   const session = readSession();
   const container = $("page-content");
   container.innerHTML =
@@ -1061,7 +1061,7 @@ async async function renderBiometricMappingPage() {
   await loadMappings();
 }
 
-async async function renderAuditPage() {
+async function renderAuditPage() {
   const session = readSession();
   const container = $("page-content");
   container.innerHTML =
