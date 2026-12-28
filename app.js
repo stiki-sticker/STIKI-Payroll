@@ -938,7 +938,7 @@ function addDays(date,count){const d=new Date(date);d.setDate(d.getDate()+count)
 function formatDate(date){return date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");}
 function formatDateLabel(value){return new Date(value+"T12:00:00").toLocaleDateString("en-PH",{month:"short",day:"numeric",year:"numeric"});}
 
-async function renderBiometricMappingPage() {
+async async function renderBiometricMappingPage() {
   const session = readSession();
   const container = $("page-content");
   container.innerHTML =
@@ -1038,11 +1038,30 @@ async function renderBiometricMappingPage() {
   });
 
   $("refresh-biometric-mappings").addEventListener("click", loadMappings);
+  $("biometric-mappings-list").addEventListener("click", async event => {
+    const button = event.target.closest("[data-biometric-deactivate]");
+    if (!button) return;
+    const mappingId = button.dataset.biometricDeactivate;
+    if (!mappingId) return;
+    if (!confirm("Deactivate this biometric mapping? This will preserve its history and stop it from being used for future matching.")) return;
+    button.disabled = true;
+    try {
+      await callPayrollApi({
+        action: "deactivateBiometricMapping",
+        sessionToken: session.token,
+        mappingId: mappingId
+      });
+      await loadMappings();
+    } catch (error) {
+      alert(error.message || "Could not deactivate the biometric mapping.");
+      button.disabled = false;
+    }
+  });
   await loadEmployees();
   await loadMappings();
 }
 
-async function renderAuditPage() {
+async async function renderAuditPage() {
   const session = readSession();
   const container = $("page-content");
   container.innerHTML =
