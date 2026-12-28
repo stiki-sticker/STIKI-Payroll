@@ -1,0 +1,317 @@
+/**
+ * STIKI Payroll - Biometric Device Mapping API
+ *
+ * Effective-dated mapping between external biometric IDs and STIKI employees.
+ * Mapping records are never deleted. Reassignments close the previous
+ * effective interval and create a new record under one script lock.
+ */
+
+function handleBiometricMappingApiAction_(action, body) {
+  const user = requireAuthenticatedUser_(body.sessionToken);
+  const actor = requireAdminOrDeveloper_(user);
+
+  if (action === "listBiometricMappings") {
+    return listBiometricMappings_();
+  }
+  if (action === "listBiometricMappingEmployees") {
+    return {
+      ok: true,
+      employees: listBiometricMappingEmployees_()
+    };
+  }
+  if (action === "saveBiometricMapping") {
+    return saveBiometricMapping_(actor, body);
+  }
+  if (action === "deactivateBiometricMapping") {
+    return deactivateBiometricMapping_(actor, body);
+  }
+
+  throw new Error("Biometric mapping action not available.");
+}
+
+function listBiometricMappings_() {
+  const sheet = getSheet_(APP_CONFIG.SHEETS.BIOMETRIC_MAPPINGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, BIOMETRIC_MAPPING_REQUIRED_HEADERS_);
+
+  const employees = listBiometricMappingEmployees_();
+  const employeeById = {};
+  employees.forEach(function (employee) {
+    employeeById[employee.employeeId] = employee;
+  });
+
+  const rows = sheet.getLastRow() > 1
+    ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues()
+    : [];
+
+  const mappings = rows.map(function (row) {
+    const employeeId = normalizeEmployeeId_(row[map.Employee_ID]);
+    return {
+      mappingId: String(row[map.Mapping_ID] || ""),
+      deviceId: String(row[map.Device_ID] || ""),
+      biometricUserId: String(row[map.Biometric_User_ID] || ""),
+      employeeId: employeeId,
+      employeeName: employeeById[employeeId] ? employeeById[employeeId].fullName : "",
+      employeeStatus: employeeById[employeeId] ? employeeById[employeeId].status : "NOT_FOUND",
+      effectiveFrom: biometricMappingDate_(row[map.Effective_From]),
+      effectiveTo: biometricMappingDate_(row[map.Effective_To]),
+      status: String(row[map.Status] || "").toUpperCase(),
+      createdBy: String(row[map.Created_By] || ""),
+      createdAt: biometricMappingTimestamp_(row[map.Created_At]),
+      updatedBy: String(row[map.Updated_By] || ""),
+      updatedAt: biometricMappingTimestamp_(row[map.Updated_At])
+    };
+  });
+
+  mappings.sort(function (a, b) {
+    return b.effectiveFrom.localeCompare(a.effectiveFrom) ||
+      a.deviceId.localeCompare(b.deviceId) ||
+      a.biometricUserId.localeCompare(b.biometricUserId);
+  });
+
+  return { ok: true, mappings: mappings };
+}
+
+function listBiometricMappingEmployees_() {
+  return listEmployees_().filter(function (employee) {
+    return employee.status !== "PERMANENTLY_DELETED";
+  }).map(function (employee) {
+    return {
+      employeeId: employee.employeeId,
+      fullName: employee.fullName,
+      departmentName: employee.departmentName,
+      status: employee.status
+    };
+  });
+}
+
+function saveBiometricMapping_(actor, body) {
+  const deviceId = biometricMappingText_(body.deviceId, "Device ID", 100);
+  const biometricUserId = biometricMappingText_(body.biometricUserId, "Biometric User ID", 100);
+  const employeeId = normalizeEmployeeId_(body.employeeId);
+  const effectiveFrom = biometricMappingParseDate_(body.effectiveFrom, "Effective from");
+  const effectiveTo = body.effectiveTo
+    ? biometricMappingParseDate_(body.effectiveTo, "Effective to")
+    : "";
+
+  if (!employeeId) throw new Error("A STIKI Employee ID is required.");
+  if (effectiveTo && effectiveTo < effectiveFrom) {
+    throw new Error("Effective to cannot be earlier than effective from.");
+  }
+
+  const sheet = getSheet_(APP_CONFIG.SHEETS.BIOMETRIC_MAPPINGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, BIOMETRIC_MAPPING_REQUIRED_HEADERS_);
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+
+  let result;
+  try {
+    const employee = biometricMappingFindEmployee_(employeeId);
+    if (!employee) throw new Error("The selected STIKI employee was not found.");
+    if (employee.permanentlyDeleted) {
+      throw new Error("A permanently deleted employee cannot receive a biometric mapping.");
+    }
+
+    const rows = sheet.getLastRow() > 1
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues()
+      : [];
+
+    const sameIdentity = [];
+    rows.forEach(function (row, index) {
+      if (
+        String(row[map.Device_ID] || "").trim().toUpperCase() === deviceId.toUpperCase() &&
+        String(row[map.Biometric_User_ID] || "").trim().toUpperCase() === biometricUserId.toUpperCase()
+      ) {
+        sameIdentity.push({ row: row, rowNumber: index + 2 });
+      }
+    });
+
+    const newEnd = effectiveTo || "9999-12-31";
+    sameIdentity.forEach(function (entry) {
+      const oldStart = biometricMappingDate_(entry.row[map.Effective_From]);
+      const oldEnd = biometricMappingDate_(entry.row[map.Effective_To]) || "9999-12-31";
+      const overlaps = effectiveFrom <= oldEnd && oldStart <= newEnd;
+      if (overlaps) {
+        throw new Error(
+          "This device and biometric ID already have a mapping during the selected effective dates. Close or reassign the existing mapping first."
+        );
+      }
+    });
+
+    // If a currently open assignment exists, close it on the day before the
+    // new assignment starts. Do not silently alter any bounded historical row.
+    const openAssignments = sameIdentity.filter(function (entry) {
+      return !biometricMappingDate_(entry.row[map.Effective_To]) &&
+        String(entry.row[map.Status] || "").toUpperCase() === "ACTIVE";
+    });
+    if (openAssignments.length > 1) {
+      throw new Error("Multiple open assignments exist for this biometric ID. Resolve the mapping data before continuing.");
+    }
+    if (openAssignments.length === 1) {
+      const previous = openAssignments[0];
+      const previousStart = biometricMappingDate_(previous.row[map.Effective_From]);
+      if (effectiveFrom <= previousStart) {
+        throw new Error("A reassignment must start after the existing assignment's effective-from date.");
+      }
+      const closeDate = biometricMappingAddDays_(effectiveFrom, -1);
+      sheet.getRange(previous.rowNumber, map.Effective_To + 1).setValue(closeDate);
+      sheet.getRange(previous.rowNumber, map.Updated_By + 1).setValue(actor.userId);
+      sheet.getRange(previous.rowNumber, map.Updated_At + 1).setValue(new Date());
+    }
+
+    const now = new Date();
+    const mappingId = Utilities.getUuid();
+    const newRow = new Array(sheet.getLastColumn()).fill("");
+    newRow[map.Mapping_ID] = mappingId;
+    newRow[map.Device_ID] = deviceId;
+    newRow[map.Biometric_User_ID] = biometricUserId;
+    newRow[map.Employee_ID] = employeeId;
+    newRow[map.Effective_From] = effectiveFrom;
+    newRow[map.Effective_To] = effectiveTo;
+    newRow[map.Status] = "ACTIVE";
+    newRow[map.Created_By] = actor.userId;
+    newRow[map.Created_At] = now;
+    newRow[map.Updated_By] = actor.userId;
+    newRow[map.Updated_At] = now;
+    sheet.appendRow(newRow);
+
+    result = {
+      ok: true,
+      mappingId: mappingId,
+      message: "Biometric mapping saved."
+    };
+  } finally {
+    lock.releaseLock();
+  }
+
+  writeAuditLog_(actor.userId, actor.role, "CREATE_BIOMETRIC_MAPPING",
+    "BIOMETRIC_MAPPING", result.mappingId, {
+      deviceId: deviceId,
+      biometricUserId: biometricUserId,
+      employeeId: employeeId,
+      effectiveFrom: effectiveFrom,
+      effectiveTo: effectiveTo || null
+    });
+
+  return result;
+}
+
+function deactivateBiometricMapping_(actor, body) {
+  const mappingId = String(body.mappingId || "").trim();
+  if (!mappingId) throw new Error("Mapping ID is required.");
+
+  const sheet = getSheet_(APP_CONFIG.SHEETS.BIOMETRIC_MAPPINGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, BIOMETRIC_MAPPING_REQUIRED_HEADERS_);
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+
+  let auditDetails;
+  try {
+    const rows = sheet.getLastRow() > 1
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues()
+      : [];
+    const matches = [];
+    rows.forEach(function (row, index) {
+      if (String(row[map.Mapping_ID] || "") === mappingId) {
+        matches.push({ row: row, rowNumber: index + 2 });
+      }
+    });
+    if (matches.length !== 1) throw new Error(matches.length ? "Duplicate mapping IDs detected." : "Biometric mapping not found.");
+
+    const match = matches[0];
+    const previousStatus = String(match.row[map.Status] || "").toUpperCase();
+    if (previousStatus !== "ACTIVE") {
+      throw new Error("Only an active mapping can be deactivated.");
+    }
+
+    const now = new Date();
+    sheet.getRange(match.rowNumber, map.Status + 1).setValue("INACTIVE");
+    sheet.getRange(match.rowNumber, map.Updated_By + 1).setValue(actor.userId);
+    sheet.getRange(match.rowNumber, map.Updated_At + 1).setValue(now);
+
+    auditDetails = {
+      deviceId: String(match.row[map.Device_ID] || ""),
+      biometricUserId: String(match.row[map.Biometric_User_ID] || ""),
+      employeeId: normalizeEmployeeId_(match.row[map.Employee_ID]),
+      effectiveFrom: biometricMappingDate_(match.row[map.Effective_From]),
+      effectiveTo: biometricMappingDate_(match.row[map.Effective_To]),
+      previousStatus: previousStatus,
+      newStatus: "INACTIVE"
+    };
+  } finally {
+    lock.releaseLock();
+  }
+
+  writeAuditLog_(actor.userId, actor.role, "DEACTIVATE_BIOMETRIC_MAPPING",
+    "BIOMETRIC_MAPPING", mappingId, auditDetails);
+
+  return { ok: true, mappingId: mappingId, message: "Biometric mapping deactivated." };
+}
+
+function biometricMappingFindEmployee_(employeeId) {
+  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Employee_ID", "Permanently_Deleted_At"]);
+  const rows = sheet.getDataRange().getValues();
+  const matches = rows.slice(1).filter(function (row) {
+    return normalizeEmployeeId_(row[map.Employee_ID]) === employeeId;
+  });
+  if (matches.length > 1) throw new Error("Duplicate Employee_ID records detected.");
+  if (!matches.length) return null;
+  return {
+    permanentlyDeleted: Boolean(matches[0][map.Permanently_Deleted_At])
+  };
+}
+
+function biometricMappingText_(value, label, maxLength) {
+  const text = String(value || "").trim();
+  if (!text) throw new Error(label + " is required.");
+  if (text.length > maxLength) throw new Error(label + " is too long.");
+  if (/[\u0000-\u001F]/.test(text)) throw new Error(label + " contains invalid characters.");
+  return text;
+}
+
+function biometricMappingParseDate_(value, label) {
+  const text = String(value || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) {
+    throw new Error(label + " must use YYYY-MM-DD.");
+  }
+  const parsed = new Date(text + "T00:00:00Z");
+  if (isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== text) {
+    throw new Error(label + " is not a valid date.");
+  }
+  return text;
+}
+
+function biometricMappingDate_(value) {
+  if (!value) return "";
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
+  }
+  const text = String(value).trim();
+  return /^\d{4}-\d{2}-\d{2}$/.test(text) ? text : "";
+}
+
+function biometricMappingTimestamp_(value) {
+  if (!value) return "";
+  if (value instanceof Date && !isNaN(value.getTime())) {
+    return Utilities.formatDate(value, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd'T'HH:mm:ssXXX");
+  }
+  return String(value);
+}
+
+function biometricMappingAddDays_(dateText, days) {
+  const date = new Date(dateText + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+const BIOMETRIC_MAPPING_REQUIRED_HEADERS_ = [
+  "Mapping_ID", "Device_ID", "Biometric_User_ID", "Employee_ID",
+  "Effective_From", "Effective_To", "Status", "Created_By",
+  "Created_At", "Updated_By", "Updated_At"
+];
