@@ -232,7 +232,11 @@ function deactivateBiometricMapping_(actor, body) {
     }
 
     const now = new Date();
+    const effectiveFrom = biometricMappingDate_(match.row[map.Effective_From]);
+    const today = Utilities.formatDate(now, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
+    const effectiveTo = effectiveFrom > today ? effectiveFrom : today;
     sheet.getRange(match.rowNumber, map.Status + 1).setValue("INACTIVE");
+    sheet.getRange(match.rowNumber, map.Effective_To + 1).setValue(effectiveTo);
     sheet.getRange(match.rowNumber, map.Updated_By + 1).setValue(actor.userId);
     sheet.getRange(match.rowNumber, map.Updated_At + 1).setValue(now);
 
