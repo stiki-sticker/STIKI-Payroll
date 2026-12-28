@@ -128,20 +128,8 @@ function saveBiometricMapping_(actor, body) {
       }
     });
 
-    const newEnd = effectiveTo || "9999-12-31";
-    sameIdentity.forEach(function (entry) {
-      const oldStart = biometricMappingDate_(entry.row[map.Effective_From]);
-      const oldEnd = biometricMappingDate_(entry.row[map.Effective_To]) || "9999-12-31";
-      const overlaps = effectiveFrom <= oldEnd && oldStart <= newEnd;
-      if (overlaps) {
-        throw new Error(
-          "This device and biometric ID already have a mapping during the selected effective dates. Close or reassign the existing mapping first."
-        );
-      }
-    });
-
-    // If a currently open assignment exists, close it on the day before the
-    // new assignment starts. Do not silently alter any bounded historical row.
+    // Detect the one open ACTIVE assignment that may be closed automatically
+    // as part of a forward reassignment. All other overlapping intervals block.
     const openAssignments = sameIdentity.filter(function (entry) {
       return !biometricMappingDate_(entry.row[map.Effective_To]) &&
         String(entry.row[map.Status] || "").toUpperCase() === "ACTIVE";
@@ -149,6 +137,21 @@ function saveBiometricMapping_(actor, body) {
     if (openAssignments.length > 1) {
       throw new Error("Multiple open assignments exist for this biometric ID. Resolve the mapping data before continuing.");
     }
+
+    const newEnd = effectiveTo || "9999-12-31";
+    sameIdentity.forEach(function (entry) {
+      if (openAssignments.length === 1 && entry.rowNumber === openAssignments[0].rowNumber) return;
+      const oldStart = biometricMappingDate_(entry.row[map.Effective_From]);
+      const oldEnd = biometricMappingDate_(entry.row[map.Effective_To]) || "9999-12-31";
+      if (effectiveFrom <= oldEnd && oldStart <= newEnd) {
+        throw new Error(
+          "This device and biometric ID already have a mapping during the selected effective dates. The effective dates cannot overlap."
+        );
+      }
+    });
+
+    // Forward reassignment closes the previous open assignment the day before
+    // the new assignment begins. Bounded historical assignments are untouched.
     if (openAssignments.length === 1) {
       const previous = openAssignments[0];
       const previousStart = biometricMappingDate_(previous.row[map.Effective_From]);
