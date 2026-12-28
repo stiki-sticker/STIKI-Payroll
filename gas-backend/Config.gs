@@ -29,6 +29,7 @@ const APP_CONFIG = Object.freeze({
     ATTENDANCE: "Attendance",
     ATTENDANCE_EVENTS: "Attendance_Events",
     ATTENDANCE_DEVICES: "Attendance_Devices",
+    BIOMETRIC_MAPPINGS: "Biometric_Mappings",
     ATTENDANCE_ADJUSTMENTS: "Attendance_Adjustments",
     SHIFTS: "Shifts",
     SHIFT_ASSIGNMENTS: "Shift_Assignments",
@@ -88,6 +89,12 @@ const SHEET_HEADERS = Object.freeze({
     "Device_ID", "Device_Name", "Device_Type", "Location",
     "Status", "Device_Token_Hash", "Created_At", "Created_By",
     "Last_Seen_At"
+  ],
+
+  Biometric_Mappings: [
+    "Mapping_ID", "Device_ID", "Biometric_User_ID", "Employee_ID",
+    "Effective_From", "Effective_To", "Status", "Created_By",
+    "Created_At", "Updated_By", "Updated_At"
   ],
 
   Attendance_Adjustments: [
