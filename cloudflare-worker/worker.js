@@ -46,6 +46,7 @@ const API_ACTIONS = [
   "listBiometricMappingEmployees",
   "saveBiometricMapping",
   "deactivateBiometricMapping",
+  "listAuditLogs",
   "recordAttendanceEvent",
   "getAttendanceStatus",
   "listAttendanceEvents",
