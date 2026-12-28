@@ -116,6 +116,10 @@ function dispatchApiAction_(action, body) {
     return logoutUser_(body.sessionToken);
   }
 
+  if (action === "listAuditLogs") {
+    return handleAuditApiAction_(action, body);
+  }
+
   // Effective-dated biometric device-to-employee mappings.
   const biometricMappingActions = [
     "listBiometricMappings",
