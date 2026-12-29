@@ -284,7 +284,7 @@ function employeeStatusClass_(status) {
 }
 async function renderEmployeesPage() {
   const token = readSession().token, page = $("page-content");
-  page.innerHTML = \`
+  page.innerHTML = `
     <style>
       .employee-toolbar{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
       .employee-search{max-width:360px;width:100%}.employee-table-wrap,.roster-preview{overflow-x:auto}
@@ -312,7 +312,7 @@ async function renderEmployeesPage() {
       <textarea id="roster-csv" class="roster-textarea" spellcheck="false" aria-label="Employee roster CSV" placeholder="employeeId,firstName,middleName,lastName,email,mobile,departmentId,positionId,employmentType,employmentCategory,hireDate,lastWorkingDay,basicSalary,status"></textarea>
       <div class="roster-actions"><button class="primary-button" id="preview-roster" type="button">Validate roster</button><button class="secondary-button" id="load-roster-template" type="button">Load CSV template</button></div>
       <p id="roster-message" class="auth-message" role="status" hidden></p><div id="roster-preview-panel" hidden></div>
-    </section>\`;
+    </section>`;
   const list = $("employee-directory-list"), search = $("employee-search"), count = $("employee-count");
   const rosterCard = $("roster-import-card");
   const canEdit = roleOf(activeUser) === "DEVELOPER" || activeUser?.canEditEmployees === true;
@@ -346,7 +346,7 @@ async function renderEmployeesPage() {
   $("refresh-employees").addEventListener("click", loadDirectory);
   search.addEventListener("input", renderDirectory);
   if (canEdit) {
-    const sample = "employeeId,firstName,middleName,lastName,email,mobile,departmentId,positionId,employmentType,employmentCategory,hireDate,lastWorkingDay,basicSalary,status\\nEMP-014,First,,Last,,,DEPT-005,POS-021,,,,,,ACTIVE";
+    const sample = "employeeId,firstName,middleName,lastName,email,mobile,departmentId,positionId,employmentType,employmentCategory,hireDate,lastWorkingDay,basicSalary,status\nEMP-014,First,,Last,,,DEPT-005,POS-021,,,,,,ACTIVE";
     $("load-roster-template").addEventListener("click", () => {
       $("roster-csv").value = sample; latestPreview = null; parsedRoster = null; previewFingerprint = "";
       $("roster-preview-panel").hidden = true; rosterMessage("Template loaded. Replace the sample row and validate.", "success");
