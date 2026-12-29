@@ -598,13 +598,6 @@ function updateEmployee_(actor, employeeId, data) {
     throw new Error("Last working day cannot be earlier than the hire date.");
   }
 
-  if (employee.lastWorkingDay && employee.hireDate && employee.lastWorkingDay < employee.hireDate) {
-    throw new Error("Last working day cannot be earlier than the hire date.");
-  }
-  if (employee.status === "ACTIVE" && employee.lastWorkingDay) {
-    throw new Error("An active employee cannot have a last working day.");
-  }
-
   // The Edit Profile status field must use the same lifecycle path as the
   // directory actions so linked account access cannot become out of sync.
   const existingEmployee = getEmployeeForEdit_(id);
@@ -803,6 +796,7 @@ function normalizeEmployeeRosterRow_(source, index) {
   if (!["ACTIVE","INACTIVE"].includes(employee.status)) errors.push("Status must be ACTIVE or INACTIVE.");
   if (employee.status === "INACTIVE" && !employee.lastWorkingDay) errors.push("An inactive roster entry requires a last working day.");
   if (employee.status === "ACTIVE" && employee.lastWorkingDay) errors.push("An active roster entry cannot have a last working day.");
+  if (employee.lastWorkingDay && employee.hireDate && employee.lastWorkingDay < employee.hireDate) errors.push("Last working day cannot be earlier than the hire date.");
   return { rowNumber: index + 1, employee: employee, errors: errors };
 }
 
