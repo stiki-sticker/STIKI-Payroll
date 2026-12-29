@@ -788,9 +788,9 @@ function normalizeEmployeeRosterRow_(source, index) {
   if ([employee.firstName, employee.middleName, employee.lastName].some(v => v.length > 100)) errors.push("Name fields must be 100 characters or fewer.");
   if (!employee.departmentId || !employee.positionId) errors.push("Department and position are required.");
   if (employee.email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(employee.email) || employee.email.length > 254)) errors.push("Email is invalid.");
-  if (employee.employmentType && !["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].includes(employee.employmentType)) errors.push("Employment type is invalid.");
+  if (!employee.employmentType || !["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].includes(employee.employmentType)) errors.push("A valid employment type is required.");
   if (employee.employmentCategory && !APP_CONFIG.EMPLOYMENT_CATEGORIES.includes(employee.employmentCategory)) errors.push("Employment category is invalid.");
-  if (employee.hireDate && !employeeRosterIsValidDate_(employee.hireDate)) errors.push("Hire date is invalid.");
+  if (!employee.hireDate || !employeeRosterIsValidDate_(employee.hireDate)) errors.push("A valid hire date is required.");
   if (employee.lastWorkingDay && !employeeRosterIsValidDate_(employee.lastWorkingDay)) errors.push("Last working day is invalid.");
   if (employee.basicSalary !== "" && (!Number.isFinite(employee.basicSalary) || employee.basicSalary < 0)) errors.push("Basic salary must be a non-negative number.");
   if (!["ACTIVE","INACTIVE"].includes(employee.status)) errors.push("Status must be ACTIVE or INACTIVE.");
