@@ -117,7 +117,7 @@ function saveBiometricMapping_(actor, body) {
       throw new Error("A permanently deleted employee cannot receive a biometric mapping.");
     }
     if (employee.status !== "ACTIVE" &&
-        (!effectiveTo || effectiveTo > today)) {
+        (!effectiveTo || effectiveTo >= today)) {
       throw new Error(
         "Inactive or archived employees can only be linked to a completed historical biometric period."
       );
