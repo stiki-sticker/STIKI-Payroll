@@ -116,6 +116,22 @@ function dispatchApiAction_(action, body) {
     return logoutUser_(body.sessionToken);
   }
 
+  if (action === "listAuditLogs") {
+    return handleAuditApiAction_(action, body);
+  }
+
+  // Effective-dated biometric device-to-employee mappings.
+  const biometricMappingActions = [
+    "listBiometricMappings",
+    "listBiometricMappingEmployees",
+    "saveBiometricMapping",
+    "deactivateBiometricMapping"
+  ];
+
+  if (biometricMappingActions.includes(action)) {
+    return handleBiometricMappingApiAction_(action, body);
+  }
+
   // Attendance events and employee attendance history.
   const attendanceActions = [
     "recordAttendanceEvent",
