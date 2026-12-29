@@ -172,8 +172,6 @@ function saveBiometricMapping_(actor, body) {
         rowNumber: previous.rowNumber,
         values: previous.row.slice()
       };
-      sheet.getRange(previous.rowNumber, 1, 1, previous.row.length)
-        .setValues([previous.row.slice()]);
       sheet.getRange(previous.rowNumber, map.Effective_To + 1).setValue(closeDate);
       sheet.getRange(previous.rowNumber, map.Updated_By + 1).setValue(actor.userId);
       sheet.getRange(previous.rowNumber, map.Updated_At + 1).setValue(new Date());
