@@ -909,6 +909,7 @@ async function renderEmployeesPage() {
           escapeHtml(row.employee.employeeId + " · " + [row.employee.firstName,row.employee.middleName,row.employee.lastName].filter(Boolean).join(" ")) +
           '</strong><p>' + escapeHtml(row.employee.departmentId + " / " + row.employee.positionId) +
           ' · ' + escapeHtml(row.employee.status) + '</p>' +
+          '<p>Employment details: <strong>' + escapeHtml(row.employee.employmentDetailsStatus || "PENDING_VERIFICATION") + '</strong></p>' +
           (row.errors.length ? '<ul>' + row.errors.map(error => '<li>' + escapeHtml(error) + '</li>').join("") + '</ul>' :
             '<p class="auth-message success">Ready to import</p>') + '</article>').join("") +
         '</div>';
