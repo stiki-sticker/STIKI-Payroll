@@ -108,6 +108,8 @@ function saveBiometricMapping_(actor, body) {
 
   let result;
   let previousAssignment = null;
+  let previousRowSnapshot = null;
+  let appendedMappingRow = 0;
   try {
     const employee = biometricMappingFindEmployee_(employeeId);
     if (!employee) throw new Error("The selected STIKI employee was not found.");
@@ -166,6 +168,12 @@ function saveBiometricMapping_(actor, body) {
         effectiveFrom: previousStart,
         effectiveTo: closeDate
       };
+      previousRowSnapshot = {
+        rowNumber: previous.rowNumber,
+        values: previous.row.slice()
+      };
+      sheet.getRange(previous.rowNumber, 1, 1, previous.row.length)
+        .setValues([previous.row.slice()]);
       sheet.getRange(previous.rowNumber, map.Effective_To + 1).setValue(closeDate);
       sheet.getRange(previous.rowNumber, map.Updated_By + 1).setValue(actor.userId);
       sheet.getRange(previous.rowNumber, map.Updated_At + 1).setValue(new Date());
@@ -185,26 +193,39 @@ function saveBiometricMapping_(actor, body) {
     newRow[map.Created_At] = now;
     newRow[map.Updated_By] = actor.userId;
     newRow[map.Updated_At] = now;
+    appendedMappingRow = sheet.getLastRow() + 1;
     sheet.appendRow(newRow);
+
+    // Write the mapping and its audit evidence under the same script lock.
+    // If audit persistence fails, restore the previous assignment and remove
+    // the newly appended mapping so no unaudited change remains.
+    appendBiometricMappingAuditLocked_(actor.userId, actor.role,
+      "CREATE_BIOMETRIC_MAPPING", "BIOMETRIC_MAPPING", mappingId, {
+        deviceId: deviceId,
+        biometricUserId: biometricUserId,
+        employeeId: employeeId,
+        effectiveFrom: effectiveFrom,
+        effectiveTo: effectiveTo || null,
+        previousAssignment: previousAssignment
+      });
 
     result = {
       ok: true,
       mappingId: mappingId,
       message: "Biometric mapping saved."
     };
+  } catch (error) {
+    if (appendedMappingRow && sheet.getLastRow() >= appendedMappingRow) {
+      sheet.deleteRow(appendedMappingRow);
+    }
+    if (previousRowSnapshot) {
+      sheet.getRange(previousRowSnapshot.rowNumber, 1, 1, previousRowSnapshot.values.length)
+        .setValues([previousRowSnapshot.values]);
+    }
+    throw error;
   } finally {
     lock.releaseLock();
   }
-
-  writeAuditLog_(actor.userId, actor.role, "CREATE_BIOMETRIC_MAPPING",
-    "BIOMETRIC_MAPPING", result.mappingId, {
-      deviceId: deviceId,
-      biometricUserId: biometricUserId,
-      employeeId: employeeId,
-      effectiveFrom: effectiveFrom,
-      effectiveTo: effectiveTo || null,
-      previousAssignment: previousAssignment
-    });
 
   return result;
 }
@@ -221,6 +242,7 @@ function deactivateBiometricMapping_(actor, body) {
   lock.waitLock(15000);
 
   let auditDetails;
+  let previousRowSnapshot = null;
   try {
     const rows = sheet.getLastRow() > 1
       ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues()
@@ -243,10 +265,23 @@ function deactivateBiometricMapping_(actor, body) {
     const effectiveFrom = biometricMappingDate_(match.row[map.Effective_From]);
     const existingEffectiveTo = biometricMappingDate_(match.row[map.Effective_To]);
     const today = Utilities.formatDate(now, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
-    const effectiveTo = existingEffectiveTo ||
-      (effectiveFrom > today ? effectiveFrom : today);
+
+    previousRowSnapshot = {
+      rowNumber: match.rowNumber,
+      values: match.row.slice()
+    };
+
+    // A started mapping is closed today (or at its already earlier end date).
+    // A not-yet-effective mapping is cancelled without manufacturing a
+    // backwards or zero-length date interval; its INACTIVE status prevents use.
+    let effectiveTo = existingEffectiveTo;
+    if (!effectiveTo && effectiveFrom <= today) effectiveTo = today;
+    if (effectiveTo && effectiveFrom <= today && effectiveTo > today) effectiveTo = today;
+
     sheet.getRange(match.rowNumber, map.Status + 1).setValue("INACTIVE");
-    sheet.getRange(match.rowNumber, map.Effective_To + 1).setValue(effectiveTo);
+    if (effectiveTo) {
+      sheet.getRange(match.rowNumber, map.Effective_To + 1).setValue(effectiveTo);
+    }
     sheet.getRange(match.rowNumber, map.Updated_By + 1).setValue(actor.userId);
     sheet.getRange(match.rowNumber, map.Updated_At + 1).setValue(now);
 
@@ -254,19 +289,50 @@ function deactivateBiometricMapping_(actor, body) {
       deviceId: String(match.row[map.Device_ID] || ""),
       biometricUserId: String(match.row[map.Biometric_User_ID] || ""),
       employeeId: normalizeEmployeeId_(match.row[map.Employee_ID]),
-      effectiveFrom: biometricMappingDate_(match.row[map.Effective_From]),
-      effectiveTo: biometricMappingDate_(match.row[map.Effective_To]),
+      effectiveFrom: effectiveFrom,
+      effectiveTo: effectiveTo || null,
       previousStatus: previousStatus,
       newStatus: "INACTIVE"
     };
+
+    appendBiometricMappingAuditLocked_(actor.userId, actor.role,
+      "DEACTIVATE_BIOMETRIC_MAPPING", "BIOMETRIC_MAPPING", mappingId, auditDetails);
+  } catch (error) {
+    if (previousRowSnapshot) {
+      sheet.getRange(previousRowSnapshot.rowNumber, 1, 1, previousRowSnapshot.values.length)
+        .setValues([previousRowSnapshot.values]);
+    }
+    throw error;
   } finally {
     lock.releaseLock();
   }
 
-  writeAuditLog_(actor.userId, actor.role, "DEACTIVATE_BIOMETRIC_MAPPING",
-    "BIOMETRIC_MAPPING", mappingId, auditDetails);
-
   return { ok: true, mappingId: mappingId, message: "Biometric mapping deactivated." };
+}
+
+
+/**
+ * Appends audit evidence while the caller already holds ScriptLock.
+ * Do not call writeAuditLog_ here: it acquires the same lock itself.
+ */
+function appendBiometricMappingAuditLocked_(actorUserId, actorRole, action, entityType, entityId, details) {
+  const sheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, [
+    "Log_ID", "Timestamp", "Actor_User_ID", "Actor_Role",
+    "Action", "Entity_Type", "Entity_ID", "Details"
+  ]);
+
+  const row = new Array(sheet.getLastColumn()).fill("");
+  row[map.Log_ID] = Utilities.getUuid();
+  row[map.Timestamp] = new Date();
+  row[map.Actor_User_ID] = actorUserId || "SYSTEM";
+  row[map.Actor_Role] = actorRole || "SYSTEM";
+  row[map.Action] = action || "UNKNOWN_ACTION";
+  row[map.Entity_Type] = entityType || "";
+  row[map.Entity_ID] = entityId || "";
+  row[map.Details] = JSON.stringify(details || {});
+  sheet.appendRow(row);
 }
 
 function biometricMappingFindEmployee_(employeeId) {
