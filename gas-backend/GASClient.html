@@ -1,0 +1,596 @@
+<script type="module">
+/**
+ * STIKI Payroll - Browser Client
+ * Firebase identity + Apps Script sessions and authorization.
+ * All privileged actions are independently authorized by Apps Script.
+ */
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  sendPasswordResetEmail, sendEmailVerification, reload
+} from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+
+/* FIREBASE */
+const firebaseConfig = {
+  apiKey: "AIzaSyB9hhxwRPF7XTdIlcWxts32lBs13d8lYXs",
+  authDomain: "stiki-payroll.firebaseapp.com",
+  projectId: "stiki-payroll",
+  storageBucket: "stiki-payroll.firebasestorage.app",
+  messagingSenderId: "328093724383",
+  appId: "1:328093724383:web:772bf447e82cd97bac036a",
+  measurementId: "G-S02967647P"
+};
+const firebaseApp = initializeApp(firebaseConfig);
+const auth = getAuth(firebaseApp);
+
+/* DOM + API */
+const $ = id => document.getElementById(id);
+const form = $("login-form");
+const emailInput = $("email");
+const passwordInput = $("password");
+const signInButton = $("sign-in-button");
+const forgotButton = $("forgot-password");
+const message = $("auth-message");
+const loginView = $("login-view");
+const dashboardView = $("dashboard-view");
+
+function callPayrollApi(action, payload = {}) {
+  return new Promise((resolve, reject) => {
+    if (typeof google === "undefined" || !google.script || !google.script.run) {
+      reject(new Error("STIKI cannot connect to Apps Script. Open the application using its Apps Script web app URL."));
+      return;
+    }
+    google.script.run
+      .withSuccessHandler(result => {
+        if (!result || result.ok !== true) {
+          const error = new Error(result?.error || "Payroll authorization failed.");
+          error.apiError = true;
+          reject(error);
+        } else resolve(result);
+      })
+      .withFailureHandler(error => reject(new Error(
+        error?.message || "The STIKI server could not complete your request."
+      )))
+      .apiRequest(action, payload);
+  });
+}
+
+/* HELPERS */
+function showMessage(text, type = "") {
+  if (!message) return;
+  message.textContent = text;
+  message.className = "auth-message" + (type ? " " + type : "");
+  message.hidden = false;
+}
+function friendlyAuthError(error) {
+  const messages = {
+    "auth/invalid-email": "Please enter a valid email address.",
+    "auth/invalid-credential": "The email or password is incorrect.",
+    "auth/user-disabled": "This account is disabled. Please contact STIKI HR.",
+    "auth/too-many-requests": "Too many attempts. Please wait and try again later.",
+    "auth/network-request-failed": "Network error. Check your internet connection.",
+    "auth/email-already-in-use": "This email address is already registered.",
+    "auth/weak-password": "The password does not meet the required length."
+  };
+  return messages[error?.code] || "We couldn't complete that request. Please try again or contact STIKI HR.";
+}
+function roleOf(user) {
+  return String(user?.role || user?.Role || "").trim().toUpperCase();
+}
+function displayName(user, firebaseUser) {
+  return user?.name || user?.fullName || user?.Full_Name || user?.employeeName ||
+    user?.email || user?.Email || firebaseUser?.displayName || firebaseUser?.email || "STIKI user";
+}
+function initials(name) {
+  return String(name).trim().split(/\s+/).slice(0, 2)
+    .map(part => part[0]?.toUpperCase() || "").join("") || "S";
+}
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+}
+function readSession() {
+  try {
+    return {
+      token: sessionStorage.getItem("stiki.session.token"),
+      expiresAt: sessionStorage.getItem("stiki.session.expiresAt"),
+      user: JSON.parse(sessionStorage.getItem("stiki.session.user") || "null")
+    };
+  } catch (_) { return { token: null, expiresAt: null, user: null }; }
+}
+function saveSession(session) {
+  sessionStorage.setItem("stiki.session.token", session.token);
+  sessionStorage.setItem("stiki.session.expiresAt", session.expiresAt || "");
+  sessionStorage.setItem("stiki.session.user", JSON.stringify(session.user || {}));
+}
+function clearSession() {
+  ["stiki.session.token", "stiki.session.expiresAt", "stiki.session.user"]
+    .forEach(key => sessionStorage.removeItem(key));
+}
+async function authenticateWithPayroll(firebaseUser) {
+  const idToken = await firebaseUser.getIdToken();
+  try {
+    return await callPayrollApi("firebaseLogin", { idToken });
+  } catch (error) {
+    if (error.apiError && error.message === "STIKI account authorization is unavailable.") {
+      return callPayrollApi("developerBootstrap", { idToken });
+    }
+    throw error;
+  }
+}
+function validatePayrollSession(token) {
+  return callPayrollApi("validateSession", { sessionToken: token });
+}
+
+/* NAVIGATION */
+const menuItems = [
+  { id:"overview", label:"Overview", icon:"▦", group:"WORKSPACE", roles:["DEVELOPER","ADMIN","EMPLOYEE"] },
+  { id:"employees", label:"Employees", icon:"♙", group:"PEOPLE", roles:["DEVELOPER","ADMIN"] },
+  { id:"attendance", label:"Attendance", icon:"◷", group:"PEOPLE", roles:["DEVELOPER","ADMIN","EMPLOYEE"] },
+  { id:"shifts", label:"Shifts & scheduling", icon:"▤", group:"PEOPLE", roles:["DEVELOPER","ADMIN","EMPLOYEE"] },
+  { id:"biometric-mapping", label:"Biometric Device Mapping", icon:"▦", group:"PEOPLE", roles:["DEVELOPER","ADMIN"] },
+  { id:"payroll", label:"Payroll", icon:"₱", group:"PAY & REPORTS", roles:["DEVELOPER","ADMIN"] },
+  { id:"payslips", label:"My payslips", icon:"▧", group:"PAY & REPORTS", roles:["EMPLOYEE"] },
+  { id:"reports", label:"Reports & analytics", icon:"▥", group:"PAY & REPORTS", roles:["DEVELOPER","ADMIN"] },
+  { id:"accounts", label:"User accounts", icon:"♧", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
+  { id:"audit", label:"Audit logs", icon:"☷", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
+  { id:"settings", label:"System settings", icon:"⚙", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
+  { id:"profile", label:"My profile", icon:"◎", group:"PERSONAL", roles:["DEVELOPER","ADMIN","EMPLOYEE"] }
+];
+const pageCopy = {
+  overview:["Overview","Your STIKI workspace at a glance."],
+  employees:["Employees","Manage employee records and team information."],
+  attendance:["Attendance","Review attendance records and working hours."],
+  shifts:["Shifts & scheduling","View schedules and organize shift coverage."],
+  "biometric-mapping":["Biometric Device Mapping","Link external biometric IDs to STIKI employee records."],
+  payroll:["Payroll","Manage payroll periods and pay processing."],
+  payslips:["My payslips","View your personal pay statements."],
+  reports:["Reports & analytics","Explore workforce and payroll summaries."],
+  accounts:["User accounts","Manage access and account status."],
+  audit:["Audit logs","Review recorded system activity."],
+  settings:["System settings","Configure STIKI Payroll workspace settings."],
+  profile:["My profile","View your personal account information."]
+};
+let activeUser = null;
+let activeFirebaseUser = null;
+let activePage = "overview";
+
+function renderNavigation(role) {
+  const nav = $("sidebar-nav");
+  const visible = menuItems.filter(item => item.roles.includes(role));
+  const groups = [...new Set(visible.map(item => item.group))];
+  nav.innerHTML = groups.map(group => {
+    const links = visible.filter(item => item.group === group).map(item =>
+      `<button class="nav-link${item.id === activePage ? " active" : ""}" type="button" data-page="${item.id}">
+        <span class="nav-icon" aria-hidden="true">${item.icon}</span><span>${escapeHtml(item.label)}</span>
+      </button>`).join("");
+    return `<div class="nav-group"><p class="nav-label">${escapeHtml(group)}</p>${links}</div>`;
+  }).join("");
+}
+
+/* USER ACCOUNTS */
+async function renderAccountsPage() {
+  const token = readSession().token;
+  const role = roleOf(activeUser);
+  const roleOptions = role === "DEVELOPER"
+    ? '<option value="EMPLOYEE">Employee</option><option value="ADMIN">Administrator</option>'
+    : '<option value="EMPLOYEE">Employee</option>';
+  $("page-content").innerHTML = `
+    <section class="content-card">
+      <h2>Create user account</h2><p>Link an existing employee to a Firebase sign-in identity.</p>
+      <form id="create-account-form" class="account-create-form">
+        <label for="account-employee-id">Employee ID</label>
+        <input id="account-employee-id" name="employeeId" required placeholder="Existing Employee ID">
+        <label for="account-role">Access role</label><select id="account-role">${roleOptions}</select>
+        <button class="primary-button" type="submit">Create account and send setup emails</button>
+        <p class="form-help">The employee must exist, be active, and have a valid email address.</p>
+      </form><p id="account-action-message" class="auth-message" role="status" hidden></p>
+    </section>
+    <section class="content-card">
+      <div class="section-heading"><div><h2>Existing accounts</h2><p>Account access is enforced by the backend.</p></div>
+      <button class="secondary-button" id="refresh-accounts" type="button">Refresh</button></div>
+      <div id="accounts-list">Loading accounts…</div>
+    </section>`;
+  async function loadAccounts() {
+    const list = $("accounts-list");
+    list.textContent = "Loading accounts…";
+    try {
+      const result = await callPayrollApi("listUserAccounts", { sessionToken: token });
+      const accounts = Array.isArray(result.accounts) ? result.accounts : [];
+      if (!accounts.length) { list.textContent = "No accounts are available for your access level."; return; }
+      list.innerHTML = `<div class="account-list">${accounts.map(account => {
+        const status = String(account.status || "").toUpperCase();
+        const own = account.userId === activeUser?.userId;
+        const actions = own ? "" : `<div class="account-actions">
+          <button class="secondary-button" type="button" data-account-action="reset" data-user-id="${escapeHtml(account.userId)}">Send password reset</button>
+          <button class="secondary-button" type="button" data-account-action="status" data-status="${status === "ACTIVE" ? "INACTIVE" : "ACTIVE"}" data-user-id="${escapeHtml(account.userId)}">${status === "ACTIVE" ? "Deactivate" : "Activate"}</button>
+        </div>`;
+        return `<article class="account-row"><div class="account-main">
+          <strong>${escapeHtml(account.employeeId || "No employee ID")}</strong>
+          <span>${escapeHtml(account.role || "UNKNOWN")} · ${escapeHtml(status || "UNKNOWN")}</span>
+          <small>Created: ${escapeHtml(account.createdAt || "—")} · Last login: ${escapeHtml(account.lastLoginAt || "—")}</small>
+        </div>${actions}</article>`;
+      }).join("")}</div>`;
+    } catch (error) {
+      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load accounts.")}</p>`;
+    }
+  }
+  $("create-account-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    const note = $("account-action-message");
+    button.disabled = true; button.textContent = "Creating account…"; note.hidden = true;
+    try {
+      const result = await callPayrollApi("createUserAccount", {
+        sessionToken: token,
+        employeeId: $("account-employee-id").value.trim(),
+        role: $("account-role").value
+      });
+      note.textContent = "Account created. Firebase verification and password-setup emails were sent to " + result.email + ".";
+      note.className = "auth-message success"; note.hidden = false;
+      event.currentTarget.reset(); await loadAccounts();
+    } catch (error) {
+      note.textContent = error.message || "Account creation failed.";
+      note.className = "auth-message error"; note.hidden = false;
+    } finally { button.disabled = false; button.textContent = "Create account and send setup emails"; }
+  });
+  $("refresh-accounts").addEventListener("click", loadAccounts);
+  await loadAccounts();
+}
+
+/* BIOMETRIC MAPPING */
+async function renderBiometricMappingPage() {
+  const token = readSession().token;
+  $("page-content").innerHTML = `
+    <section class="content-card">
+      <div class="section-heading mapping-intro"><div><h2>Register biometric assignment</h2>
+        <p>Map a device's biometric User ID to an existing STIKI employee.</p></div></div>
+      <form id="biometric-mapping-form" class="mapping-form">
+        <div class="mapping-fields">
+          <div><label for="mapping-device-id">Device ID</label><input id="mapping-device-id" maxlength="100" required placeholder="e.g. DELI-DEVICE-01"></div>
+          <div><label for="mapping-biometric-id">Biometric User ID</label><input id="mapping-biometric-id" maxlength="100" required placeholder="ID shown in Deli report"></div>
+          <div><label for="mapping-employee">STIKI employee</label><select id="mapping-employee" required><option value="">Loading employees…</option></select></div>
+          <div><label for="mapping-effective-from">Effective from</label><input id="mapping-effective-from" type="date" required></div>
+          <div><label for="mapping-effective-to">Effective to (optional)</label><input id="mapping-effective-to" type="date"></div>
+        </div>
+        <button class="primary-button mapping-submit" id="save-biometric-mapping" type="submit">Save biometric mapping</button>
+        <p class="form-help">A blank end date means the assignment has no planned end date. Existing assignments are preserved; a forward reassignment closes the previous active assignment automatically.</p>
+        <p id="mapping-action-message" class="auth-message" role="status" hidden></p>
+      </form>
+    </section>
+    <section class="content-card">
+      <div class="section-heading"><div><h2>Mapping records</h2><p>Current and historical biometric ID assignments.</p></div>
+      <button class="secondary-button" id="refresh-mappings" type="button">Refresh</button></div>
+      <div id="biometric-mappings-list">Loading mappings…</div>
+    </section>`;
+  const employeeSelect = $("mapping-employee");
+  const note = $("mapping-action-message");
+  const today = new Date();
+  const localToday = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+  $("mapping-effective-from").value = localToday;
+  function mappingMessage(text, type) {
+    note.textContent = text; note.className = "auth-message " + type; note.hidden = false;
+  }
+  async function loadEmployees() {
+    const result = await callPayrollApi("listBiometricMappingEmployees", { sessionToken: token });
+    const employees = Array.isArray(result.employees) ? result.employees : [];
+    employeeSelect.innerHTML = '<option value="">Select an employee</option>' + employees.map(employee => {
+      const label = `${employee.employeeId} — ${employee.fullName}${employee.status && employee.status !== "ACTIVE" ? " (" + employee.status + ")" : ""}`;
+      return `<option value="${escapeHtml(employee.employeeId)}">${escapeHtml(label)}</option>`;
+    }).join("");
+    if (!employees.length) employeeSelect.innerHTML = '<option value="">No employees available</option>';
+  }
+  function formatDate(value) { return value ? escapeHtml(String(value).slice(0,10)) : "Open"; }
+  async function loadMappings() {
+    const list = $("biometric-mappings-list");
+    list.textContent = "Loading mappings…";
+    try {
+      const result = await callPayrollApi("listBiometricMappings", { sessionToken: token });
+      const mappings = Array.isArray(result.mappings) ? result.mappings : [];
+      if (!mappings.length) { list.innerHTML = '<p class="muted-copy">No biometric mappings have been registered yet.</p>'; return; }
+      list.innerHTML = `<div class="mapping-list">${mappings.map(item => {
+        const active = String(item.status).toUpperCase() === "ACTIVE";
+        const identity = `${item.deviceId} · ${item.biometricUserId}`;
+        return `<article class="mapping-row">
+          <div class="mapping-record-main">
+            <div class="mapping-record-title"><strong>${escapeHtml(identity)}</strong><span class="mapping-status ${active ? "is-active" : "is-inactive"}">${escapeHtml(item.status || "UNKNOWN")}</span></div>
+            <div class="mapping-employee">${escapeHtml(item.employeeName || "Employee not found")} <span>(${escapeHtml(item.employeeId || "—")})</span></div>
+            <small>Effective: ${formatDate(item.effectiveFrom)} – ${formatDate(item.effectiveTo)}</small>
+            <small>Mapping ID: ${escapeHtml(item.mappingId)} · Updated: ${escapeHtml(item.updatedAt || item.createdAt || "—")}</small>
+          </div>
+          ${active ? `<div class="mapping-row-actions"><button class="secondary-button" type="button" data-mapping-deactivate="${escapeHtml(item.mappingId)}">Deactivate</button></div>` : ""}
+        </article>`;
+      }).join("")}</div>`;
+    } catch (error) {
+      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load mappings.")}</p>`;
+    }
+  }
+  $("biometric-mapping-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = $("save-biometric-mapping");
+    button.disabled = true; button.textContent = "Saving mapping…"; note.hidden = true;
+    const effectiveFrom = $("mapping-effective-from").value;
+    const effectiveTo = $("mapping-effective-to").value;
+    if (effectiveTo && effectiveTo < effectiveFrom) {
+      mappingMessage("Effective to cannot be earlier than effective from.", "error");
+      button.disabled = false; button.textContent = "Save biometric mapping"; return;
+    }
+    try {
+      await callPayrollApi("saveBiometricMapping", {
+        sessionToken: token,
+        deviceId: $("mapping-device-id").value.trim(),
+        biometricUserId: $("mapping-biometric-id").value.trim(),
+        employeeId: employeeSelect.value,
+        effectiveFrom,
+        effectiveTo
+      });
+      mappingMessage("Biometric mapping saved.", "success");
+      $("mapping-biometric-id").value = "";
+      $("mapping-effective-to").value = "";
+      await loadMappings();
+    } catch (error) { mappingMessage(error.message || "Could not save the mapping.", "error"); }
+    finally { button.disabled = false; button.textContent = "Save biometric mapping"; }
+  });
+  $("refresh-mappings").addEventListener("click", loadMappings);
+  $("biometric-mappings-list").addEventListener("click", async event => {
+    const button = event.target.closest("[data-mapping-deactivate]");
+    if (!button) return;
+    const mappingId = button.dataset.mappingDeactivate;
+    if (!confirm("Deactivate this biometric mapping? The mapping history will be retained.")) return;
+    button.disabled = true;
+    try {
+      await callPayrollApi("deactivateBiometricMapping", { sessionToken: token, mappingId });
+      await loadMappings();
+    } catch (error) { alert(error.message || "Could not deactivate the mapping."); button.disabled = false; }
+  });
+  try { await loadEmployees(); await loadMappings(); }
+  catch (error) { mappingMessage(error.message || "Could not load mapping data.", "error"); }
+}
+
+/* AUDIT LOGS */
+async function renderAuditPage() {
+  const token = readSession().token;
+  $("page-content").innerHTML = `
+    <section class="content-card">
+      <div class="section-heading"><div><h2>System activity</h2><p>Read-only record of administrative and system actions.</p></div>
+      <button class="secondary-button" id="refresh-audit" type="button">Refresh</button></div>
+      <div id="audit-summary" class="muted-copy"></div>
+      <div id="audit-log-list">Loading audit logs…</div>
+    </section>`;
+  async function loadAudit() {
+    const list = $("audit-log-list");
+    const summary = $("audit-summary");
+    list.textContent = "Loading audit logs…";
+    try {
+      const result = await callPayrollApi("listAuditLogs", { sessionToken: token, limit: 300 });
+      const logs = Array.isArray(result.logs) ? result.logs : [];
+      summary.textContent = `${logs.length} of ${Number(result.total) || logs.length} records shown${result.truncated ? " (newest 300)" : ""}.`;
+      if (!logs.length) { list.innerHTML = '<p class="muted-copy">No audit records found.</p>'; return; }
+      list.innerHTML = `<div class="audit-list">${logs.map((log,index) => {
+        let details = log.details || "";
+        try { if (typeof details === "string") details = JSON.stringify(JSON.parse(details), null, 2); }
+        catch (_) { /* retain raw details */ }
+        return `<details class="audit-row"${index === 0 ? " open" : ""}>
+          <summary><span class="audit-action">${escapeHtml(log.action || "SYSTEM EVENT")}</span>
+            <span class="audit-date">${escapeHtml(log.timestamp || "—")}</span></summary>
+          <div class="audit-meta">
+            <div><small>Actor</small><strong>${escapeHtml(log.actorUserId || "—")} · ${escapeHtml(log.actorRole || "—")}</strong></div>
+            <div><small>Entity</small><strong>${escapeHtml(log.entityType || "—")} · ${escapeHtml(log.entityId || "—")}</strong></div>
+            <div><small>Log ID</small><strong>${escapeHtml(log.logId || "—")}</strong></div>
+          </div>
+          <pre class="audit-details">${escapeHtml(details || "No additional details.")}</pre>
+        </details>`;
+      }).join("")}</div>`;
+    } catch (error) {
+      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load audit logs.")}</p>`;
+      summary.textContent = "";
+    }
+  }
+  $("refresh-audit").addEventListener("click", loadAudit);
+  await loadAudit();
+}
+
+/* PAGE RENDERING */
+function renderPage(page) {
+  const allowed = menuItems.find(item => item.id === page && item.roles.includes(roleOf(activeUser)));
+  if (!allowed) page = "overview";
+  activePage = page;
+  const [heading, description] = pageCopy[page] || pageCopy.overview;
+  $("page-title").textContent = heading;
+  $("page-description").textContent = description;
+  $("breadcrumb-current").textContent = heading;
+  document.querySelectorAll(".nav-link").forEach(link => link.classList.toggle("active", link.dataset.page === page));
+  const name = displayName(activeUser, activeFirebaseUser);
+  const role = roleOf(activeUser);
+  const employeeId = activeUser?.employeeId || activeUser?.Employee_ID || activeUser?.employee_id || "Not provided";
+  const email = activeUser?.email || activeUser?.Email || activeFirebaseUser?.email || "Not provided";
+
+  if (page === "overview") {
+    $("page-content").innerHTML = `
+      <section class="welcome-panel"><div><p class="eyebrow">YOUR WORKSPACE</p>
+        <h2>Welcome back, ${escapeHtml(name.split(" ")[0])}.</h2>
+        <p>Here’s your STIKI Payroll workspace. Choose a section from the menu to get started.</p></div>
+        <div class="welcome-art" aria-hidden="true"><span>STIKI</span><b>WORK<br>TOGETHER</b></div></section>
+      <div class="section-heading"><div><h2>Quick access</h2><p>Open a workspace module</p></div></div>
+      <section class="quick-grid">${menuItems.filter(item => item.roles.includes(role) && item.id !== "overview").slice(0,6).map(item =>
+        `<button class="quick-card" type="button" data-page="${item.id}"><span class="quick-icon">${item.icon}</span><strong>${escapeHtml(item.label)}</strong><small>Open section <span aria-hidden="true">↗</span></small></button>`
+      ).join("")}</section>
+      <section class="info-panel"><div class="info-symbol">i</div><div><strong>Workspace foundation</strong>
+        <p>Your sign-in and role authorization are connected. Individual modules will be activated as their backend workflows are implemented.</p></div></section>`;
+  } else if (page === "profile") {
+    $("page-content").innerHTML = `
+      <section class="content-card profile-card"><div class="profile-avatar large">${escapeHtml(initials(name))}</div>
+        <div><p class="eyebrow">ACCOUNT DETAILS</p><h2>${escapeHtml(name)}</h2><span class="role-pill">${escapeHtml(role)}</span></div></section>
+      <section class="content-card"><h3>Personal information</h3><div class="detail-grid">
+        <div><small>Email address</small><strong>${escapeHtml(email)}</strong></div>
+        <div><small>Employee ID</small><strong>${escapeHtml(employeeId)}</strong></div>
+        <div><small>Access role</small><strong>${escapeHtml(role)}</strong></div>
+        <div><small>Session</small><strong>Active in this browser tab</strong></div>
+      </div></section>`;
+  } else if (page === "accounts") {
+    renderAccountsPage().catch(error => $("page-content").innerHTML =
+      `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open User Accounts.")}</p></section>`);
+  } else if (page === "biometric-mapping") {
+    renderBiometricMappingPage().catch(error => $("page-content").innerHTML =
+      `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Biometric Device Mapping.")}</p></section>`);
+  } else if (page === "audit") {
+    renderAuditPage().catch(error => $("page-content").innerHTML =
+      `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Audit Logs.")}</p></section>`);
+  } else {
+    $("page-content").innerHTML = `<section class="module-placeholder"><div class="module-placeholder-icon">${allowed.icon}</div>
+      <p class="eyebrow">STIKI WORKSPACE MODULE</p><h2>${escapeHtml(heading)}</h2>
+      <p>${escapeHtml(description)} The dashboard navigation and role visibility are ready; this module's data workflows will be connected in the next implementation phase.</p>
+      <span class="status-chip"><i></i>Module foundation</span></section>`;
+  }
+}
+
+/* DASHBOARD + LOGIN */
+function showDashboard(user, firebaseUser) {
+  const role = roleOf(user);
+  if (!["DEVELOPER","ADMIN","EMPLOYEE"].includes(role)) {
+    clearSession();
+    showMessage("Your STIKI account role is not recognized. Please contact the administrator.", "error");
+    return;
+  }
+  activeUser = user; activeFirebaseUser = firebaseUser;
+  loginView.hidden = true; dashboardView.hidden = false;
+  const name = displayName(user, firebaseUser);
+  $("sidebar-name").textContent = name;
+  $("sidebar-role").textContent = role;
+  $("profile-initials").textContent = initials(name);
+  $("topbar-user-name").textContent = name;
+  $("topbar-user-role").textContent = role;
+  if ($("topbar-avatar")) $("topbar-avatar").textContent = initials(name);
+  renderNavigation(role); renderPage("overview");
+}
+function showLogin() {
+  dashboardView.hidden = true; loginView.hidden = false;
+  activeUser = null; activeFirebaseUser = null;
+}
+
+/* NAVIGATION EVENTS */
+$("sidebar-nav").addEventListener("click", event => {
+  const button = event.target.closest("[data-page]");
+  if (button) { renderPage(button.dataset.page); $("app-shell").classList.remove("sidebar-open"); }
+});
+$("page-content").addEventListener("click", async event => {
+  const pageButton = event.target.closest("[data-page]");
+  if (pageButton) { renderPage(pageButton.dataset.page); return; }
+  const button = event.target.closest("[data-account-action]");
+  if (!button) return;
+  const targetUserId = button.dataset.userId;
+  if (!targetUserId) return;
+  let action;
+  const payload = { targetUserId };
+  if (button.dataset.accountAction === "reset") {
+    if (!confirm("Send a Firebase password-reset email and revoke this user's STIKI sessions?")) return;
+    action = "resetUserPassword";
+  } else if (button.dataset.accountAction === "status") {
+    const status = button.dataset.status;
+    if (!confirm((status === "ACTIVE" ? "Activate" : "Deactivate") + " this account?")) return;
+    action = "setUserStatus"; payload.status = status;
+  } else return;
+  button.disabled = true;
+  try { payload.sessionToken = readSession().token; await callPayrollApi(action, payload); await renderAccountsPage(); }
+  catch (error) { alert(error.message || "The account action could not be completed."); button.disabled = false; }
+});
+
+/* MOBILE NAVIGATION */
+$("mobile-menu-button").addEventListener("click", () => $("app-shell").classList.toggle("sidebar-open"));
+$("sidebar-scrim").addEventListener("click", () => $("app-shell").classList.remove("sidebar-open"));
+
+/* SIGN OUT */
+$("sign-out-button").addEventListener("click", async () => {
+  const session = readSession();
+  try { if (session.token) await callPayrollApi("logout", { sessionToken: session.token }); }
+  catch (error) { console.warn("STIKI backend logout:", error.message); }
+  finally {
+    clearSession(); await signOut(auth).catch(error => console.warn("STIKI Firebase sign-out:", error));
+    showLogin(); $("app-shell").classList.remove("sidebar-open");
+    showMessage("You have signed out of STIKI Payroll.", "success");
+  }
+});
+
+/* SIGN IN */
+if (form) form.addEventListener("submit", async event => {
+  event.preventDefault();
+  const email = emailInput.value.trim(), password = passwordInput.value;
+  if (!email || !password) { showMessage("Enter your email address and password.", "error"); return; }
+  if (password.length < 6 || password.length > 12) { showMessage("Your password must be 6 to 12 characters.", "error"); return; }
+  signInButton.disabled = true; signInButton.textContent = "Signing in…"; message.hidden = true;
+  try {
+    const credential = await signInWithEmailAndPassword(auth, email, password);
+    await reload(credential.user);
+    if (!credential.user.emailVerified) {
+      await sendEmailVerification(credential.user); await signOut(auth);
+      showMessage("Your email is not verified yet. We've sent a verification link. Check your inbox and spam folder, then return here to sign in.", "success");
+      return;
+    }
+    const payrollSession = await authenticateWithPayroll(credential.user);
+    saveSession(payrollSession); showDashboard(payrollSession.user || {}, credential.user);
+  } catch (error) {
+    showMessage(error.code ? friendlyAuthError(error) : (error.message || "Payroll authorization could not be completed. Please try again or contact the administrator."), "error");
+    console.warn("STIKI Payroll sign-in:", error.code || error.message);
+    await signOut(auth).catch(() => {});
+  } finally { signInButton.disabled = false; signInButton.textContent = "Sign in"; }
+});
+
+/* PASSWORD RESET */
+forgotButton.addEventListener("click", async () => {
+  const email = emailInput.value.trim();
+  if (!email) { showMessage("Enter your email address first, then select Forgot password.", "error"); return; }
+  forgotButton.disabled = true;
+  try {
+    await sendPasswordResetEmail(auth, email);
+    showMessage("If an account exists for that address, a password-reset email has been sent. Check your inbox and spam folder.", "success");
+  } catch (error) {
+    showMessage(friendlyAuthError(error), "error");
+    console.warn("STIKI password reset:", error.code || error.message);
+  } finally { forgotButton.disabled = false; }
+});
+
+/* BACKEND HEALTH */
+async function checkBackend() {
+  const status = $("system-status"), detail = $("system-detail"), dot = $("status-dot");
+  if (!status || !detail || !dot) return;
+  try {
+    const result = await callPayrollApi("health");
+    if (result.status !== "online") throw new Error("Unexpected health response.");
+    status.textContent = "Backend online";
+    detail.textContent = result.databaseConfigured ? "Google Sheets database configured" : "Database configuration needed";
+    dot.classList.add("online"); dot.classList.remove("offline");
+  } catch (error) {
+    status.textContent = "Backend connection unavailable";
+    detail.textContent = "Check the Apps Script web app configuration.";
+    dot.classList.add("offline"); dot.classList.remove("online");
+    console.warn("STIKI Payroll backend health check:", error);
+  }
+}
+
+/* FIREBASE AUTH RESTORATION */
+onAuthStateChanged(auth, async firebaseUser => {
+  console.info("STIKI Firebase auth state:", firebaseUser ? "signed in" : "signed out");
+  if (!firebaseUser) { clearSession(); showLogin(); return; }
+  const session = readSession();
+  if (!session.token) { showLogin(); return; }
+  try {
+    const result = await validatePayrollSession(session.token);
+    const verifiedUser = result.user;
+    if (!verifiedUser || !verifiedUser.userId || !verifiedUser.role) {
+      throw new Error("Backend returned an incomplete session identity.");
+    }
+    saveSession({ token:session.token, expiresAt:session.expiresAt, user:verifiedUser });
+    showDashboard(verifiedUser, firebaseUser);
+  } catch (error) {
+    console.warn("STIKI session validation failed:", error.message);
+    clearSession();
+    await signOut(auth).catch(signOutError => console.warn("STIKI Firebase sign-out after invalid session:", signOutError));
+    showLogin();
+    showMessage("Your STIKI session is no longer valid. Please sign in again.", "error");
+  }
+});
+
+/* INITIALIZATION */
+checkBackend();
+</script>
