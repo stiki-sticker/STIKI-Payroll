@@ -141,11 +141,21 @@ function saveBiometricMapping_(actor, body) {
       throw new Error("Multiple open assignments exist for this biometric ID. Resolve the mapping data before continuing.");
     }
 
-    const newEnd = effectiveTo || "9999-12-31";
+    const today = Utilities.formatDate(new Date(), APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
+  const newEnd = effectiveTo || "9999-12-31";
     sameIdentity.forEach(function (entry) {
       if (openAssignments.length === 1 && entry.rowNumber === openAssignments[0].rowNumber) return;
+
       const oldStart = biometricMappingDate_(entry.row[map.Effective_From]);
-      const oldEnd = biometricMappingDate_(entry.row[map.Effective_To]) || "9999-12-31";
+      const oldEndValue = biometricMappingDate_(entry.row[map.Effective_To]);
+      const oldStatus = String(entry.row[map.Status] || "").toUpperCase();
+
+      // A future-effective mapping deactivated before it starts is a cancelled
+      // assignment, not a historical attendance interval. Keep the row for
+      // audit/history, but allow that biometric ID to be assigned elsewhere.
+      if (oldStatus === "INACTIVE" && oldStart > today && !oldEndValue) return;
+
+      const oldEnd = oldEndValue || "9999-12-31";
       if (effectiveFrom <= oldEnd && oldStart <= newEnd) {
         throw new Error(
           "This device and biometric ID already have a mapping during the selected effective dates. The effective dates cannot overlap."
