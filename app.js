@@ -233,6 +233,7 @@ async function renderEmployeesPage() {
     '<div><label for="employee-department">Department *</label><select id="employee-department" name="departmentId" required><option value="">Loading departments…</option></select></div>' +
     '<div><label for="employee-position">Position *</label><select id="employee-position" name="positionId" required disabled><option value="">Select a department first</option></select></div>' +
     '<div><label for="employee-employment-type">Employment type *</label><select id="employee-employment-type" name="employmentType" required><option value="">Loading options…</option></select></div>' +
+    '<div><label for="employee-employment-category">Employment category</label><select id="employee-employment-category" name="employmentCategory"><option value="">Not specified</option></select></div>' +
     '<div><label for="employee-hire-date">Hire date *</label><input id="employee-hire-date" name="hireDate" type="date" required></div>' +
     '<div><label for="employee-basic-salary">Basic salary (optional)</label><input id="employee-basic-salary" name="basicSalary" type="number" min="0" step="0.01" inputmode="decimal"></div></div>' +
     '<p class="form-help">Employee ID and STIKI User ID are generated automatically. The employee receives email verification and password-setup instructions. Their password is never stored in the payroll database.</p>' +
@@ -246,6 +247,7 @@ async function renderEmployeesPage() {
   const departmentSelect = $("employee-department");
   const positionSelect = $("employee-position");
   const typeSelect = $("employee-employment-type");
+  const categorySelect = $("employee-employment-category");
   const createMessage = $("employee-create-message");
   const list = $("employees-list");
   const directoryMessage = $("employees-message");
@@ -288,12 +290,17 @@ async function renderEmployeesPage() {
       const departments = Array.isArray(result.departments) ? result.departments : [];
       positions = Array.isArray(result.positions) ? result.positions : [];
       const employmentTypes = Array.isArray(result.employmentTypes) ? result.employmentTypes : [];
+      const employmentCategories = Array.isArray(result.employmentCategories) ? result.employmentCategories : [];
       window.__stikiEmployeeDepartments = departments;
+      window.__stikiEmploymentCategories = employmentCategories;
       departmentSelect.innerHTML = '<option value="">Select a department</option>' +
         departments.map(item => '<option value="' + escapeHtml(item.departmentId) + '">' +
           escapeHtml(item.departmentName) + '</option>').join("");
       typeSelect.innerHTML = '<option value="">Select employment type</option>' +
         employmentTypes.map(value => '<option value="' + escapeHtml(value) + '">' +
+          escapeHtml(value.replace(/_/g, " ")) + '</option>').join("");
+      categorySelect.innerHTML = '<option value="">Not specified</option>' +
+        employmentCategories.map(value => '<option value="' + escapeHtml(value) + '">' +
           escapeHtml(value.replace(/_/g, " ")) + '</option>').join("");
       if (!departments.length) {
         departmentSelect.innerHTML = '<option value="">No active departments available</option>';
@@ -302,6 +309,7 @@ async function renderEmployeesPage() {
     } catch (error) {
       departmentSelect.innerHTML = '<option value="">Could not load departments</option>';
       typeSelect.innerHTML = '<option value="">Could not load options</option>';
+      categorySelect.innerHTML = '<option value="">Could not load options</option>';
       createMessage.textContent = error.message || "Could not load employee form options.";
       createMessage.className = "auth-message error";
       createMessage.hidden = false;
@@ -352,7 +360,8 @@ async function renderEmployeesPage() {
         '<div style="overflow-x:auto"><table class="data-table" style="width:100%;border-collapse:collapse">' +
         '<thead><tr><th style="text-align:left;padding:12px">Employee</th><th style="text-align:left;padding:12px">Department</th>' +
         '<th style="text-align:left;padding:12px">Position</th><th style="text-align:left;padding:12px">Employment type</th>' +
-        '<th style="text-align:left;padding:12px">Hire date</th><th style="text-align:left;padding:12px">Status</th>' +
+        '<th style="text-align:left;padding:12px">Category</th><th style="text-align:left;padding:12px">Hire date</th>' +
+        '<th style="text-align:left;padding:12px">Last working day</th><th style="text-align:left;padding:12px">Status</th>' +
         '<th style="text-align:left;padding:12px">Actions</th></tr></thead><tbody>' +
         visible.map(employee => {
           const id=escapeHtml(employee.employeeId||'');
@@ -369,7 +378,8 @@ async function renderEmployeesPage() {
           }
           return '<tr><td style="padding:12px"><strong>'+escapeHtml(employee.fullName||'Unnamed employee')+'</strong><br><small>'+id+'</small></td>' +
             '<td style="padding:12px">'+escapeHtml(employee.departmentName||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.positionTitle||'—')+'</td>' +
-            '<td style="padding:12px">'+escapeHtml(employee.employmentType||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.hireDate||'—')+'</td>' +
+            '<td style="padding:12px">'+escapeHtml(employee.employmentType||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.employmentCategory||'—')+'</td>' +
+            '<td style="padding:12px">'+escapeHtml(employee.hireDate||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.lastWorkingDay||'—')+'</td>' +
             '<td style="padding:12px">'+escapeHtml(status||'—')+'</td><td style="padding:12px;white-space:nowrap">'+actions+'</td></tr>';
         }).join('')+'</tbody></table></div>';
     } catch (error) {
@@ -751,7 +761,9 @@ async function renderEmployeesPage() {
         '<div><label>Department *</label><select name="departmentId" required></select></div>' +
         '<div><label>Position *</label><select name="positionId" required></select></div>' +
         '<div><label>Employment type *</label><select name="employmentType" required></select></div>' +
+        '<div><label>Employment category</label><select name="employmentCategory"><option value="">Not specified</option></select></div>' +
         '<div><label>Hire date *</label><input name="hireDate" type="date" required></div>' +
+        '<div><label>Last working day</label><input name="lastWorkingDay" type="date"></div>' +
         '<div><label>Basic salary</label><input name="basicSalary" type="number" min="0" step="0.01"></div>' +
         '<div><label>Status *</label><select name="status"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></div>' +
         '</div><p id="employee-edit-message" class="auth-message" role="status" hidden></p></form></div>' +
@@ -764,6 +776,7 @@ async function renderEmployeesPage() {
       const set = (name,value) => { editForm.elements[name].value = value || ""; };
       set("firstName",employee.firstName); set("middleName",employee.middleName); set("lastName",employee.lastName);
       set("email",employee.email||""); set("mobile",employee.mobile||""); set("hireDate",employee.hireDate);
+      set("lastWorkingDay",employee.lastWorkingDay); set("employmentCategory",employee.employmentCategory);
       set("basicSalary",employee.basicSalary); set("status",employee.status);
       editForm.elements.departmentId.innerHTML = '<option value="">Select department</option>' +
         (window.__stikiEmployeeDepartments||[]).map(x=>'<option value="'+escapeHtml(x.departmentId)+'">'+escapeHtml(x.departmentName)+'</option>').join("");
@@ -778,6 +791,9 @@ async function renderEmployeesPage() {
       editForm.elements.employmentType.innerHTML=["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"]
         .map(x=>'<option value="'+x+'">'+x.replace(/_/g," ")+'</option>').join("");
       editForm.elements.employmentType.value=employee.employmentType;
+      editForm.elements.employmentCategory.innerHTML='<option value="">Not specified</option>' +
+        (window.__stikiEmploymentCategories||[]).map(x=>'<option value="'+escapeHtml(x)+'">'+escapeHtml(x.replace(/_/g," "))+'</option>').join("");
+      editForm.elements.employmentCategory.value=employee.employmentCategory||"";
       editForm.elements.departmentId.addEventListener("change",updatePositionOptions);
 
       let closing = false;
@@ -854,6 +870,7 @@ async function renderEmployeesPage() {
       departmentId: departmentSelect.value,
       positionId: positionSelect.value,
       employmentType: typeSelect.value,
+      employmentCategory: categorySelect.value,
       hireDate: $("employee-hire-date").value,
       basicSalary: $("employee-basic-salary").value
     };
