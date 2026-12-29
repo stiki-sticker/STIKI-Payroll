@@ -111,6 +111,7 @@ function saveBiometricMapping_(actor, body) {
   let previousRowSnapshot = null;
   let appendedMappingRow = 0;
   try {
+    const today = Utilities.formatDate(new Date(), APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
     const employee = biometricMappingFindEmployee_(employeeId);
     if (!employee) throw new Error("The selected STIKI employee was not found.");
     if (employee.permanentlyDeleted) {
@@ -147,8 +148,7 @@ function saveBiometricMapping_(actor, body) {
       throw new Error("Multiple open assignments exist for this biometric ID. Resolve the mapping data before continuing.");
     }
 
-    const today = Utilities.formatDate(new Date(), APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
-  const newEnd = effectiveTo || "9999-12-31";
+    const newEnd = effectiveTo || "9999-12-31";
     sameIdentity.forEach(function (entry) {
       if (openAssignments.length === 1 && entry.rowNumber === openAssignments[0].rowNumber) return;
 
@@ -352,7 +352,7 @@ function appendBiometricMappingAuditLocked_(actorUserId, actorRole, action, enti
 function biometricMappingFindEmployee_(employeeId) {
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const map = getHeaderMap_(sheet);
-  requireColumns_(map, ["Employee_ID", "Permanently_Deleted_At"]);
+  requireColumns_(map, ["Employee_ID", "Status", "Permanently_Deleted_At"]);
   const rows = sheet.getDataRange().getValues();
   const matches = rows.slice(1).filter(function (row) {
     return normalizeEmployeeId_(row[map.Employee_ID]) === employeeId;
