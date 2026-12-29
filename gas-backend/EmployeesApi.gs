@@ -868,7 +868,7 @@ function commitEmployeeRoster_(actor, input) {
   const preview = previewEmployeeRoster_(input);
   if (!preview.valid) throw new Error("Roster validation failed. Correct the preview errors before committing.");
   const currentActor = requireEmployeeEditPermission_(actor);
-  const employees = preview.rows.map(item => item.employee);
+  let employees = preview.rows.map(item => item.employee);
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const map = getHeaderMap_(sheet);
   requireColumns_(map, [
@@ -885,6 +885,8 @@ function commitEmployeeRoster_(actor, input) {
     // Recheck collisions and department/position status while holding the lock.
     const fresh = previewEmployeeRoster_(input);
     if (!fresh.valid) throw new Error("Roster changed during validation. Run preview again.");
+    // Commit the exact normalized rows from the final validation under lock.
+    employees = fresh.rows.map(item => item.employee);
     const rows = employees.map(e => {
       const row = new Array(sheet.getLastColumn()).fill("");
       row[map.Employee_ID]=e.employeeId;
