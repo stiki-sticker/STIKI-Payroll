@@ -174,6 +174,17 @@ function saveBiometricMapping_(actor, body) {
     if (openAssignments.length === 1) {
       const previous = openAssignments[0];
       const previousStart = biometricMappingDate_(previous.row[map.Effective_From]);
+
+      // Do not retroactively rewrite an open assignment. Historical mappings
+      // may be created when no open assignment exists, but changing an
+      // existing assignment must take effect on a future date so previously
+      // imported attendance keeps its original employee attribution.
+      if (effectiveFrom <= today) {
+        throw new Error(
+          "An existing active mapping can only be reassigned from a future date. " +
+          "Use a separate historical mapping only when no active assignment overlaps."
+        );
+      }
       if (effectiveFrom <= previousStart) {
         throw new Error("A reassignment must start after the existing assignment's effective-from date.");
       }
