@@ -315,8 +315,9 @@ async function renderEmployeesPage() {
     </section>`;
   const list = $("employee-directory-list"), search = $("employee-search"), count = $("employee-count");
   const rosterCard = $("roster-import-card");
-  const canEdit = roleOf(activeUser) === "DEVELOPER" || activeUser?.canEditEmployees === true;
-  if (!canEdit) rosterCard.hidden = true;
+  let canEdit = roleOf(activeUser) === "DEVELOPER";
+  let rosterUiBound = false;
+  rosterCard.hidden = true;
   let employees = [], parsedRoster = null, latestPreview = null, previewFingerprint = "";
   function rosterMessage(text, type) {
     const note = $("roster-message"); note.textContent = text;
@@ -337,7 +338,11 @@ async function renderEmployeesPage() {
     list.textContent = "Loading employees…";
     try {
       const result = await callPayrollApi("listEmployees", { sessionToken: token });
-      employees = Array.isArray(result.employees) ? result.employees : []; renderDirectory();
+      employees = Array.isArray(result.employees) ? result.employees : [];
+      canEdit = roleOf(activeUser) === "DEVELOPER" || result.canEditEmployees === true;
+      rosterCard.hidden = !canEdit;
+      renderDirectory();
+      if (canEdit && !rosterUiBound) { bindRosterImportUi(); rosterUiBound = true; }
     } catch (error) {
       list.innerHTML = '<p class="auth-message error">' + escapeHtml(error.message || "Could not load employee records.") + '</p>';
       count.textContent = "Directory unavailable";
@@ -345,7 +350,7 @@ async function renderEmployeesPage() {
   }
   $("refresh-employees").addEventListener("click", loadDirectory);
   search.addEventListener("input", renderDirectory);
-  if (canEdit) {
+  function bindRosterImportUi() {
     const sample = "employeeId,firstName,middleName,lastName,email,mobile,departmentId,positionId,employmentType,employmentCategory,hireDate,lastWorkingDay,basicSalary,status\nEMP-014,First,,Last,,,DEPT-005,POS-021,,,,,,ACTIVE";
     $("load-roster-template").addEventListener("click", () => {
       $("roster-csv").value = sample; latestPreview = null; parsedRoster = null; previewFingerprint = "";
