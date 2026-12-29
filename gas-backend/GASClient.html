@@ -239,6 +239,177 @@ async function renderAccountsPage() {
   await loadAccounts();
 }
 
+
+/* EMPLOYEE DIRECTORY + SAFE ROSTER IMPORT */
+function parseRosterCsv_(text) {
+  const source = String(text || "").replace(/^\uFEFF/, "");
+  const rows = []; let row = [], field = "", quoted = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i], next = source[i + 1];
+    if (quoted) {
+      if (ch === '"' && next === '"') { field += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && next === "\n") i++;
+      row.push(field); field = "";
+      if (row.some(v => String(v).trim())) rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  if (quoted) throw new Error("The CSV contains an unclosed quoted field.");
+  row.push(field);
+  if (row.some(v => String(v).trim())) rows.push(row);
+  if (rows.length < 2) throw new Error("Paste a header row and at least one employee row.");
+  const headers = rows.shift().map(v => String(v).trim());
+  const required = ["employeeId","firstName","lastName","departmentId","positionId"];
+  const missing = required.filter(v => !headers.includes(v));
+  if (missing.length) throw new Error("Missing required CSV columns: " + missing.join(", "));
+  return rows.map(values => {
+    const item = {};
+    headers.forEach((header, i) => item[header] = String(values[i] ?? "").trim());
+    if (item.basicSalary !== "") {
+      const amount = Number(item.basicSalary);
+      if (Number.isFinite(amount)) item.basicSalary = amount;
+    }
+    if (!item.status) item.status = "ACTIVE";
+    return item;
+  });
+}
+function employeeStatusClass_(status) {
+  const value = String(status || "").toUpperCase();
+  return value === "ACTIVE" ? "is-active" : value === "INACTIVE" ? "is-inactive" : "";
+}
+async function renderEmployeesPage() {
+  const token = readSession().token, page = $("page-content");
+  page.innerHTML = \`
+    <style>
+      .employee-toolbar{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+      .employee-search{max-width:360px;width:100%}.employee-table-wrap,.roster-preview{overflow-x:auto}
+      .employee-table,.roster-preview table{width:100%;border-collapse:collapse;min-width:760px}
+      .employee-table th,.employee-table td,.roster-preview th,.roster-preview td{padding:10px;border-bottom:1px solid #e7ebf2;text-align:left;font-size:12px;vertical-align:top}
+      .employee-table th,.roster-preview th{background:#f8fafc;color:#64748b}
+      .employee-table td strong{display:block}.employee-table td small{display:block;color:#64748b}
+      .employee-status{display:inline-block;border-radius:20px;padding:4px 9px;font-size:11px;font-weight:700;background:#eef2f7;color:#475569}
+      .employee-status.is-active{background:#e7f7ee;color:#167342}.employee-status.is-inactive{background:#fff1e8;color:#a34a12}
+      .roster-help{font-size:13px;color:#64748b;line-height:1.55}.roster-textarea{width:100%;min-height:190px;font:12px/1.55 ui-monospace,monospace}
+      .roster-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px}
+      .roster-errors{color:#b42318;min-width:180px}.roster-confirm{display:flex;gap:9px;align-items:flex-start;font-size:13px;color:#475569;margin-top:14px}
+      .employee-metrics{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.employee-metric{padding:9px 12px;background:#f5f7fb;border-radius:9px;font-size:13px}
+    </style>
+    <section class="content-card">
+      <div class="employee-toolbar"><div><h2>Employee directory</h2><p>Approved employee profile fields. Payroll and contact details are not displayed.</p></div>
+      <button class="secondary-button" id="refresh-employees" type="button">Refresh</button></div>
+      <div class="employee-toolbar" style="margin:14px 0"><input class="employee-search" id="employee-search" type="search" placeholder="Search name, ID, department or position"><span id="employee-count" class="muted-copy">Loading…</span></div>
+      <div id="employee-directory-list" class="employee-table-wrap">Loading employees…</div>
+    </section>
+    <section class="content-card" id="roster-import-card">
+      <h2>Import employee roster</h2><p>Validate a CSV roster before writing employee records.</p>
+      <p class="roster-help">Required columns: employeeId, firstName, lastName, departmentId, positionId. Optional fields can be blank. Dates use YYYY-MM-DD. Status defaults to ACTIVE; INACTIVE rows require lastWorkingDay.</p>
+      <p class="roster-help"><strong>This import does not create user accounts, send invitations, or create biometric mappings.</strong></p>
+      <textarea id="roster-csv" class="roster-textarea" spellcheck="false" aria-label="Employee roster CSV" placeholder="employeeId,firstName,middleName,lastName,email,mobile,departmentId,positionId,employmentType,employmentCategory,hireDate,lastWorkingDay,basicSalary,status"></textarea>
+      <div class="roster-actions"><button class="primary-button" id="preview-roster" type="button">Validate roster</button><button class="secondary-button" id="load-roster-template" type="button">Load CSV template</button></div>
+      <p id="roster-message" class="auth-message" role="status" hidden></p><div id="roster-preview-panel" hidden></div>
+    </section>\`;
+  const list = $("employee-directory-list"), search = $("employee-search"), count = $("employee-count");
+  const rosterCard = $("roster-import-card");
+  const canEdit = roleOf(activeUser) === "DEVELOPER" || activeUser?.canEditEmployees === true;
+  if (!canEdit) rosterCard.hidden = true;
+  let employees = [], parsedRoster = null, latestPreview = null, previewFingerprint = "";
+  function rosterMessage(text, type) {
+    const note = $("roster-message"); note.textContent = text;
+    note.className = "auth-message" + (type ? " " + type : ""); note.hidden = false;
+  }
+  function renderDirectory() {
+    const query = String(search.value || "").trim().toLowerCase();
+    const filtered = employees.filter(e => [e.employeeId,e.fullName,e.departmentName,e.positionTitle,e.status,e.employmentCategory].join(" ").toLowerCase().includes(query));
+    count.textContent = filtered.length + " of " + employees.length + " employees";
+    if (!filtered.length) { list.innerHTML = '<p class="muted-copy">No matching employee records.</p>'; return; }
+    list.innerHTML = '<table class="employee-table"><thead><tr><th>Employee</th><th>Department</th><th>Position</th><th>Employment</th><th>Status</th><th>Hire date</th></tr></thead><tbody>' +
+      filtered.map(e => '<tr><td><strong>' + escapeHtml(e.fullName) + '</strong><small>' + escapeHtml(e.employeeId) + '</small></td><td>' + escapeHtml(e.departmentName || e.departmentId || "—") +
+      '</td><td>' + escapeHtml(e.positionTitle || e.positionId || "—") + '</td><td>' + escapeHtml(e.employmentCategory || "—") + '<small>' + escapeHtml(e.employmentType || "") +
+      '</small></td><td><span class="employee-status ' + employeeStatusClass_(e.status) + '">' + escapeHtml(e.status || "UNKNOWN") +
+      '</span></td><td>' + escapeHtml(e.hireDate || "—") + '</td></tr>').join("") + '</tbody></table>';
+  }
+  async function loadDirectory() {
+    list.textContent = "Loading employees…";
+    try {
+      const result = await callPayrollApi("listEmployees", { sessionToken: token });
+      employees = Array.isArray(result.employees) ? result.employees : []; renderDirectory();
+    } catch (error) {
+      list.innerHTML = '<p class="auth-message error">' + escapeHtml(error.message || "Could not load employee records.") + '</p>';
+      count.textContent = "Directory unavailable";
+    }
+  }
+  $("refresh-employees").addEventListener("click", loadDirectory);
+  search.addEventListener("input", renderDirectory);
+  if (canEdit) {
+    const sample = "employeeId,firstName,middleName,lastName,email,mobile,departmentId,positionId,employmentType,employmentCategory,hireDate,lastWorkingDay,basicSalary,status\\nEMP-014,First,,Last,,,DEPT-005,POS-021,,,,,,ACTIVE";
+    $("load-roster-template").addEventListener("click", () => {
+      $("roster-csv").value = sample; latestPreview = null; parsedRoster = null; previewFingerprint = "";
+      $("roster-preview-panel").hidden = true; rosterMessage("Template loaded. Replace the sample row and validate.", "success");
+    });
+    $("roster-csv").addEventListener("input", () => {
+      latestPreview = null; parsedRoster = null; previewFingerprint = ""; $("roster-preview-panel").hidden = true;
+      $("roster-message").hidden = true;
+    });
+    $("preview-roster").addEventListener("click", async () => {
+      const button = $("preview-roster"); button.disabled = true; button.textContent = "Validating…";
+      $("roster-preview-panel").hidden = true;
+      try {
+        parsedRoster = parseRosterCsv_($("roster-csv").value); previewFingerprint = $("roster-csv").value;
+        latestPreview = await callPayrollApi("previewEmployeeRoster", { sessionToken: token, employees: parsedRoster });
+        renderRosterPreview(latestPreview);
+        rosterMessage(latestPreview.message || "Roster validation completed.", latestPreview.valid ? "success" : "error");
+      } catch (error) {
+        latestPreview = null; parsedRoster = null; previewFingerprint = ""; rosterMessage(error.message || "Roster validation failed.", "error");
+      } finally { button.disabled = false; button.textContent = "Validate roster"; }
+    });
+  }
+  function renderRosterPreview(preview) {
+    const panel = $("roster-preview-panel"), rows = Array.isArray(preview.rows) ? preview.rows : [];
+    panel.innerHTML = '<div class="employee-metrics"><span class="employee-metric"><strong>' + (Number(preview.total) || rows.length) +
+      '</strong> total</span><span class="employee-metric"><strong>' + (Number(preview.validCount) || 0) +
+      '</strong> valid</span><span class="employee-metric"><strong>' + (Number(preview.invalidCount) || 0) + '</strong> with errors</span></div>' +
+      '<div class="roster-preview"><table><thead><tr><th>Row</th><th>Employee ID</th><th>Name</th><th>Department</th><th>Position</th><th>Status</th><th>Validation</th></tr></thead><tbody>' +
+      rows.map(item => {
+        const e = item.employee || {}, errors = Array.isArray(item.errors) ? item.errors : [];
+        return '<tr><td>' + (Number(item.rowNumber) || "—") + '</td><td>' + escapeHtml(e.employeeId || "—") + '</td><td>' +
+          escapeHtml([e.firstName,e.middleName,e.lastName].filter(Boolean).join(" ")) + '</td><td>' + escapeHtml(e.departmentId || "—") +
+          '</td><td>' + escapeHtml(e.positionId || "—") + '</td><td>' + escapeHtml(e.status || "—") + '</td><td class="' +
+          (errors.length ? "roster-errors" : "") + '">' + (errors.length ? escapeHtml(errors.join(" · ")) : "Valid") + '</td></tr>';
+      }).join("") + '</tbody></table></div><p class="roster-help">Validation is read-only. No employee records have been written.</p>' +
+      (preview.valid ? '<label class="roster-confirm"><input type="checkbox" id="confirm-roster-import"><span>I reviewed these ' + rows.length +
+      ' employee records and explicitly authorize importing this roster.</span></label><div class="roster-actions"><button class="primary-button" id="commit-roster" type="button" disabled>Confirm and import ' +
+      rows.length + ' employees</button></div>' : '<p class="auth-message error">Correct the CSV errors, then validate again. Import is disabled.</p>');
+    panel.hidden = false;
+    const confirmBox = $("confirm-roster-import"), commitButton = $("commit-roster");
+    if (!confirmBox || !commitButton) return;
+    confirmBox.addEventListener("change", () => commitButton.disabled = !confirmBox.checked);
+    commitButton.addEventListener("click", async () => {
+      if (!latestPreview?.valid || previewFingerprint !== $("roster-csv").value || !confirmBox.checked) {
+        rosterMessage("The preview is no longer current or confirmation is missing. Validate again.", "error"); return;
+      }
+      if (!confirm("Import " + rows.length + " employee records into the connected spreadsheet? No accounts, invitations, or biometric mappings will be created.")) return;
+      commitButton.disabled = true; commitButton.textContent = "Importing roster…";
+      try {
+        const result = await callPayrollApi("commitEmployeeRoster", { sessionToken: token, employees: parsedRoster, confirm: true });
+        latestPreview = null; $("roster-preview-panel").hidden = true; $("roster-csv").value = "";
+        rosterMessage((result.message || "Roster imported.") + " Imported: " + (result.importedCount || 0) +
+          ". Batch: " + (result.batchId || "—") + ". Audit logged: " + (result.auditLogged === true ? "Yes" : "Needs review") + ".",
+          result.auditLogged === false ? "error" : "success");
+        await loadDirectory();
+      } catch (error) {
+        rosterMessage(error.message || "Roster import failed. No success was reported.", "error");
+        commitButton.disabled = false; commitButton.textContent = "Confirm and import " + rows.length + " employees";
+      }
+    });
+  }
+  await loadDirectory();
+}
+
 /* BIOMETRIC MAPPING */
 async function renderBiometricMappingPage() {
   const token = readSession().token;
@@ -428,6 +599,9 @@ function renderPage(page) {
         <div><small>Access role</small><strong>${escapeHtml(role)}</strong></div>
         <div><small>Session</small><strong>Active in this browser tab</strong></div>
       </div></section>`;
+  } else if (page === "employees") {
+    renderEmployeesPage().catch(error => $("page-content").innerHTML =
+      `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Employees.")}</p></section>`);
   } else if (page === "accounts") {
     renderAccountsPage().catch(error => $("page-content").innerHTML =
       `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open User Accounts.")}</p></section>`);
