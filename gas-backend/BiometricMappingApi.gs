@@ -116,6 +116,12 @@ function saveBiometricMapping_(actor, body) {
     if (employee.permanentlyDeleted) {
       throw new Error("A permanently deleted employee cannot receive a biometric mapping.");
     }
+    if (employee.status !== "ACTIVE" &&
+        (!effectiveTo || effectiveTo > today)) {
+      throw new Error(
+        "Inactive or archived employees can only be linked to a completed historical biometric period."
+      );
+    }
 
     const rows = sheet.getLastRow() > 1
       ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues()
@@ -354,7 +360,8 @@ function biometricMappingFindEmployee_(employeeId) {
   if (matches.length > 1) throw new Error("Duplicate Employee_ID records detected.");
   if (!matches.length) return null;
   return {
-    permanentlyDeleted: Boolean(matches[0][map.Permanently_Deleted_At])
+    permanentlyDeleted: Boolean(matches[0][map.Permanently_Deleted_At]),
+    status: normalizeStatus_(matches[0][map.Status])
   };
 }
 
