@@ -210,6 +210,7 @@ function createEmployee_(actor, data) {
     row[map.Employment_Type] = employee.employmentType;
     row[map.Employment_Category] = employee.employmentCategory;
     row[map.Last_Working_Day] = "";
+    if (map.Employment_Details_Status !== undefined) row[map.Employment_Details_Status] = "VERIFIED";
     row[map.Hire_Date] = new Date(employee.hireDate + "T00:00:00");
     row[map.Basic_Salary] = employee.basicSalary;
     row[map.Status] = APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
@@ -375,6 +376,9 @@ function listEmployees_() {
       employmentType: employeeDirectoryText_(row[employeeMap.Employment_Type]),
       employmentCategory: employeeMap.Employment_Category !== undefined
         ? employeeDirectoryText_(row[employeeMap.Employment_Category]) : "",
+      employmentDetailsStatus: employeeMap.Employment_Details_Status !== undefined
+        ? employeeDirectoryText_(row[employeeMap.Employment_Details_Status])
+        : (employeeDirectoryText_(row[employeeMap.Employment_Type]) && employeeDirectoryDate_(row[employeeMap.Hire_Date]) ? "VERIFIED" : "PENDING_VERIFICATION"),
       hireDate: employeeDirectoryDate_(row[employeeMap.Hire_Date]),
       lastWorkingDay: employeeMap.Last_Working_Day !== undefined
         ? employeeDirectoryDate_(row[employeeMap.Last_Working_Day]) : "",
@@ -645,6 +649,7 @@ function updateEmployee_(actor, employeeId, data) {
     set("Basic_Salary",employee.basicSalary); set("Status",employee.status); set("Updated_At",new Date());
     if (map.Employment_Category !== undefined) set("Employment_Category",employee.employmentCategory);
     if (map.Last_Working_Day !== undefined) set("Last_Working_Day",employee.lastWorkingDay ? new Date(employee.lastWorkingDay+"T00:00:00") : "");
+    if (map.Employment_Details_Status !== undefined) set("Employment_Details_Status", employee.employmentType && employee.hireDate ? "VERIFIED" : "PENDING_VERIFICATION");
   } finally { lock.releaseLock(); }
   writeAuditLog_(currentActor.userId,currentActor.role,"UPDATE_EMPLOYEE","EMPLOYEE",id,{departmentId:employee.departmentId,positionId:employee.positionId});
   return {ok:true,employeeId:id,message:"Employee record updated successfully."};
@@ -780,17 +785,19 @@ function normalizeEmployeeRosterRow_(source, index) {
     hireDate: employeeDirectoryText_(row.hireDate),
     lastWorkingDay: employeeDirectoryText_(row.lastWorkingDay),
     basicSalary: row.basicSalary === "" || row.basicSalary == null ? "" : Number(row.basicSalary),
-    status: employeeDirectoryText_(row.status || "ACTIVE").toUpperCase()
+    status: employeeDirectoryText_(row.status || "ACTIVE").toUpperCase(),
+    employmentDetailsStatus: ""
   };
+  employee.employmentDetailsStatus = employee.employmentType && employee.hireDate ? "VERIFIED" : "PENDING_VERIFICATION";
   const errors = [];
   if (!/^EMP-\d{3,}$/i.test(employee.employeeId)) errors.push("A valid explicit Employee ID is required.");
   if (!employee.firstName || !employee.lastName) errors.push("First and last names are required.");
   if ([employee.firstName, employee.middleName, employee.lastName].some(v => v.length > 100)) errors.push("Name fields must be 100 characters or fewer.");
   if (!employee.departmentId || !employee.positionId) errors.push("Department and position are required.");
   if (employee.email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(employee.email) || employee.email.length > 254)) errors.push("Email is invalid.");
-  if (!employee.employmentType || !["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].includes(employee.employmentType)) errors.push("A valid employment type is required.");
+  if (employee.employmentType && !["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].includes(employee.employmentType)) errors.push("Employment type is invalid.");
   if (employee.employmentCategory && !APP_CONFIG.EMPLOYMENT_CATEGORIES.includes(employee.employmentCategory)) errors.push("Employment category is invalid.");
-  if (!employee.hireDate || !employeeRosterIsValidDate_(employee.hireDate)) errors.push("A valid hire date is required.");
+  if (employee.hireDate && !employeeRosterIsValidDate_(employee.hireDate)) errors.push("Hire date is invalid.");
   if (employee.lastWorkingDay && !employeeRosterIsValidDate_(employee.lastWorkingDay)) errors.push("Last working day is invalid.");
   if (employee.basicSalary !== "" && (!Number.isFinite(employee.basicSalary) || employee.basicSalary < 0)) errors.push("Basic salary must be a non-negative number.");
   if (!["ACTIVE","INACTIVE"].includes(employee.status)) errors.push("Status must be ACTIVE or INACTIVE.");
@@ -896,6 +903,7 @@ function commitEmployeeRoster_(actor, input) {
       row[map.Updated_At]=new Date();
       row[map.Employment_Category]=e.employmentCategory;
       row[map.Last_Working_Day]=e.lastWorkingDay ? new Date(e.lastWorkingDay+"T00:00:00") : "";
+      if (map.Employment_Details_Status !== undefined) row[map.Employment_Details_Status]=e.employmentDetailsStatus;
       return row;
     });
     const startRow=sheet.getLastRow()+1;
@@ -942,7 +950,7 @@ function commitEmployeeRoster_(actor, input) {
  */
 function migrateEmployeeEmploymentColumns_() {
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
-  const required = ["Employment_Category", "Last_Working_Day"];
+  const required = ["Employment_Category", "Last_Working_Day", "Employment_Details_Status"];
   const lastColumn = Math.max(sheet.getLastColumn(), 1);
   const headers = sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0]
     .map(value => String(value || "").trim());
