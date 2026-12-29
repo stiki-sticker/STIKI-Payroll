@@ -591,6 +591,19 @@ function updateEmployee_(actor, employeeId, data) {
   if (employee.lastWorkingDay && !employeeRosterIsValidDate_(employee.lastWorkingDay)) {
     throw new Error("Enter a valid last working day.");
   }
+  if (employee.status === "ACTIVE" && employee.lastWorkingDay) {
+    throw new Error("An active employee cannot have a last working day.");
+  }
+  if (employee.lastWorkingDay && employee.hireDate && employee.lastWorkingDay < employee.hireDate) {
+    throw new Error("Last working day cannot be earlier than the hire date.");
+  }
+
+  if (employee.lastWorkingDay && employee.hireDate && employee.lastWorkingDay < employee.hireDate) {
+    throw new Error("Last working day cannot be earlier than the hire date.");
+  }
+  if (employee.status === "ACTIVE" && employee.lastWorkingDay) {
+    throw new Error("An active employee cannot have a last working day.");
+  }
 
   // The Edit Profile status field must use the same lifecycle path as the
   // directory actions so linked account access cannot become out of sync.
