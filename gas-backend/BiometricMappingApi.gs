@@ -157,9 +157,9 @@ function saveBiometricMapping_(actor, body) {
       const oldStatus = String(entry.row[map.Status] || "").toUpperCase();
 
       // A future-effective mapping deactivated before it starts is a cancelled
-      // assignment, not a historical attendance interval. Keep the row for
-      // audit/history, but allow that biometric ID to be assigned elsewhere.
-      if (oldStatus === "INACTIVE" && oldStart > today && !oldEndValue) return;
+      // assignment, not a historical attendance interval. Whether it had a
+      // planned end date or not, retain the row for history but allow reuse.
+      if (oldStatus === "INACTIVE" && oldStart > today) return;
 
       const oldEnd = oldEndValue || "9999-12-31";
       if (effectiveFrom <= oldEnd && oldStart <= newEnd) {
