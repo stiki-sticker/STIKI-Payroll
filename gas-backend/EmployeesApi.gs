@@ -136,6 +136,7 @@ function createEmployee_(actor, data) {
     departmentId: employeeDirectoryText_(data.departmentId),
     positionId: employeeDirectoryText_(data.positionId),
     employmentType: employeeDirectoryText_(data.employmentType).toUpperCase(),
+    employmentCategory: employeeDirectoryText_(data.employmentCategory).toUpperCase(),
     hireDate: employeeDirectoryText_(data.hireDate),
     basicSalary: data.basicSalary === "" || data.basicSalary === null || data.basicSalary === undefined
       ? "" : Number(data.basicSalary)
@@ -156,6 +157,10 @@ function createEmployee_(actor, data) {
   if (!["FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL"].includes(employee.employmentType)) {
     throw new Error("Select a valid employment type.");
   }
+  if (employee.employmentCategory &&
+      !APP_CONFIG.EMPLOYMENT_CATEGORIES.includes(employee.employmentCategory)) {
+    throw new Error("Select a valid employment category.");
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) ||
       isNaN(new Date(employee.hireDate + "T00:00:00").getTime())) {
     throw new Error("Enter a valid hire date.");
@@ -170,7 +175,8 @@ function createEmployee_(actor, data) {
   requireColumns_(map, [
     "Employee_ID", "First_Name", "Middle_Name", "Last_Name", "Email",
     "Mobile", "Department_ID", "Position_ID", "Employment_Type",
-    "Hire_Date", "Basic_Salary", "Status", "Created_At", "Updated_At"
+    "Hire_Date", "Basic_Salary", "Status", "Created_At", "Updated_At",
+    "Employment_Category", "Last_Working_Day"
   ]);
 
   let employeeId = "";
@@ -202,6 +208,8 @@ function createEmployee_(actor, data) {
     row[map.Department_ID] = employee.departmentId;
     row[map.Position_ID] = employee.positionId;
     row[map.Employment_Type] = employee.employmentType;
+    row[map.Employment_Category] = employee.employmentCategory;
+    row[map.Last_Working_Day] = "";
     row[map.Hire_Date] = new Date(employee.hireDate + "T00:00:00");
     row[map.Basic_Salary] = employee.basicSalary;
     row[map.Status] = APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
@@ -744,7 +752,7 @@ function getEmployeeHistory_(employeeId) {
  */
 function employeeRosterIsValidDate_(value) {
   const text = employeeDirectoryText_(value);
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(text)) return false;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(text)) return false;
   const date = new Date(text + "T00:00:00");
   return !isNaN(date.getTime()) &&
     Utilities.formatDate(date, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd") === text;
@@ -769,11 +777,11 @@ function normalizeEmployeeRosterRow_(source, index) {
     status: employeeDirectoryText_(row.status || "ACTIVE").toUpperCase()
   };
   const errors = [];
-  if (!/^EMP-\\d{3,}$/i.test(employee.employeeId)) errors.push("A valid explicit Employee ID is required.");
+  if (!/^EMP-\d{3,}$/i.test(employee.employeeId)) errors.push("A valid explicit Employee ID is required.");
   if (!employee.firstName || !employee.lastName) errors.push("First and last names are required.");
   if ([employee.firstName, employee.middleName, employee.lastName].some(v => v.length > 100)) errors.push("Name fields must be 100 characters or fewer.");
   if (!employee.departmentId || !employee.positionId) errors.push("Department and position are required.");
-  if (employee.email && (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(employee.email) || employee.email.length > 254)) errors.push("Email is invalid.");
+  if (employee.email && (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(employee.email) || employee.email.length > 254)) errors.push("Email is invalid.");
   if (employee.employmentType && !["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"].includes(employee.employmentType)) errors.push("Employment type is invalid.");
   if (employee.employmentCategory && !APP_CONFIG.EMPLOYMENT_CATEGORIES.includes(employee.employmentCategory)) errors.push("Employment category is invalid.");
   if (employee.hireDate && !employeeRosterIsValidDate_(employee.hireDate)) errors.push("Hire date is invalid.");
@@ -916,5 +924,30 @@ function commitEmployeeRoster_(actor, input) {
     message:auditLogged
       ? "Employee roster committed. No accounts, invitations, or biometric mappings were created."
       : "Employee roster committed, but audit logging needs administrator review."
+  };
+}
+
+
+/**
+ * One-time schema migration. Appends missing employee fields without moving,
+ * deleting, or rewriting existing columns or employee records.
+ * Run manually in the copied/test Apps Script project before testing.
+ */
+function migrateEmployeeEmploymentColumns_() {
+  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const required = ["Employment_Category", "Last_Working_Day"];
+  const lastColumn = Math.max(sheet.getLastColumn(), 1);
+  const headers = sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0]
+    .map(value => String(value || "").trim());
+  const missing = required.filter(name => !headers.includes(name));
+  if (missing.length) {
+    sheet.getRange(1, lastColumn + 1, 1, missing.length).setValues([missing]);
+  }
+  return {
+    ok: true,
+    added: missing,
+    message: missing.length
+      ? "Employment columns appended. Existing employee data and column order were preserved."
+      : "Employment columns already exist; no changes were needed."
   };
 }
