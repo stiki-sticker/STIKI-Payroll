@@ -77,8 +77,8 @@ function saveBusinessOperatingSchedule_(actor, body) {
     if (!item || typeof item.open !== "boolean") throw new Error("Operating status is required for " + day + ".");
     const openTime = String(item.openTime || "").trim();
     const closeTime = String(item.closeTime || "").trim();
-    if (!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(openTime) ||
-        !/^([01]\\d|2[0-3]):[0-5]\\d$/.test(closeTime)) {
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(openTime) ||
+        !/^([01]\d|2[0-3]):[0-5]\d$/.test(closeTime)) {
       throw new Error("Valid opening and closing times are required for " + day + ".");
     }
     if (item.open && openTime >= closeTime) throw new Error("Closing time must be later than opening time for " + day + ".");
