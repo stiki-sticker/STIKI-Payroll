@@ -682,14 +682,37 @@ async function renderDeliAttendanceImportPage() {
   function esc(v){return escapeHtml(v===null||v===undefined?"":v);}
   const yieldToBrowser=()=>new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
   async function loadSheetJs(){
-    if(XLSXLib)return XLSXLib;
-    let timer;
-    try{
-      const pending=import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
-      const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("SheetJS failed to load within 30 seconds. Check the CDN/network connection and retry.")),30000);});
-      XLSXLib=await Promise.race([pending,timeout]);
+    if(window.XLSX&&typeof window.XLSX.read==="function"){
+      XLSXLib=window.XLSX;
       return XLSXLib;
-    }finally{if(timer)clearTimeout(timer);}
+    }
+    if(XLSXLib)return XLSXLib;
+    await new Promise((resolve,reject)=>{
+      const existing=document.querySelector('script[data-stiki-sheetjs="0.20.3"]');
+      if(existing){
+        existing.addEventListener("load",resolve,{once:true});
+        existing.addEventListener("error",()=>reject(Error("SheetJS browser build failed to load from the CDN.")),{once:true});
+        if(window.XLSX&&typeof window.XLSX.read==="function")resolve();
+        return;
+      }
+      const script=document.createElement("script");
+      script.src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+      script.async=true;
+      script.dataset.stikiSheetjs="0.20.3";
+      script.onload=resolve;
+      script.onerror=()=>reject(Error("SheetJS browser build failed to load. The CDN opened in a separate tab, but the app could not load the script. Check browser console/network restrictions."));
+      document.head.appendChild(script);
+      setTimeout(()=>{
+        if(!(window.XLSX&&typeof window.XLSX.read==="function")){
+          reject(Error("SheetJS browser build did not initialize within 30 seconds."));
+        }
+      },30000);
+    });
+    if(!window.XLSX||typeof window.XLSX.read!=="function"){
+      throw Error("SheetJS loaded but its XLSX browser API was not initialized.");
+    }
+    XLSXLib=window.XLSX;
+    return XLSXLib;
   }
   $id("deli-run").addEventListener("click",async()=>{
     const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";$id("deli-results").hidden=true;
