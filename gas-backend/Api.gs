@@ -163,6 +163,18 @@ function dispatchApiAction_(action, body) {
     return handleBusinessSettingsApiAction_(action, body);
   }
 
+  // Admin-managed holiday reference calendar.
+  const holidaySettingsActions = [
+    "listHolidays",
+    "saveHoliday",
+    "deactivateHoliday",
+    "seedPhilippineHolidayCalendar"
+  ];
+
+  if (holidaySettingsActions.includes(action)) {
+    return handleHolidaySettingsApiAction_(action, body);
+  }
+
   // Shift definitions and employee assignments.
   const shiftActions = [
     "listShifts",
