@@ -573,6 +573,7 @@ async function renderDeliAttendanceImportPage() {
     '.deli-table-wrap{overflow:auto;max-height:520px}.deli-table{width:100%;min-width:850px;border-collapse:collapse;font-size:12px}',
     '.deli-table th,.deli-table td{padding:9px;border-bottom:1px solid #e7ebf2;text-align:left;vertical-align:top}',
     '.deli-table th{position:sticky;top:0;background:#f8fafc}.deli-tag{font-size:10px;font-weight:700;color:#a34a12}',
+    '.deli-raw{max-width:260px;white-space:normal}.deli-raw summary{cursor:pointer;color:#1d4ed8;font-weight:700}.deli-raw pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.45 ui-monospace,monospace;background:#f8fafc;padding:8px;border-radius:6px}',
     '@media(max-width:760px){.deli-files{grid-template-columns:1fr}.deli-metrics{grid-template-columns:repeat(2,1fr)}}',
     '</style>',
     '<section class="content-card"><h2>Deli biometric attendance — import preview</h2>',
@@ -599,7 +600,7 @@ async function renderDeliAttendanceImportPage() {
     '<div class="deli-metric"><strong id="deli-matched">0</strong><span>Mapped days</span></div>',
     '<div class="deli-metric"><strong id="deli-issues">0</strong><span>Review items</span></div></div>',
     '<p id="deli-source-summary" class="deli-muted"></p><div class="deli-table-wrap"><table class="deli-table">',
-    '<thead><tr><th>Biometric ID</th><th>Date</th><th>STIKI employee</th><th>Punch pairs</th><th>Abnormal note</th><th>Validation</th></tr></thead>',
+    '<thead><tr><th>Biometric ID</th><th>Date</th><th>STIKI employee</th><th>Punch pairs</th><th>Raw punch cells</th><th>Abnormal note</th><th>Validation</th></tr></thead>',
     '<tbody id="deli-body"></tbody></table></div><p class="deli-muted">Deli statistic totals are reconciliation references only; they are not STIKI payroll calculations.</p></section>'
   ].join("");
   const $id = id => document.getElementById(id);
@@ -648,10 +649,10 @@ async function renderDeliAttendanceImportPage() {
     return out;
   }
   function punch(value) {
-    const lines=text(value).split(/\n+/).map(s=>s.trim()).filter(Boolean),times=[];
-    lines.forEach(s=>{const m=s.match(/(?:^|\s)([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\.\d+)?(?:$|\s)/);if(m)times.push((m[1].length===1?"0"+m[1]:m[1])+":"+m[2]+(m[3]?":"+m[3]:""));});
+    const raw=text(value),lines=raw.split(/\n+/).map(s=>s.trim()).filter(Boolean),times=[];
+    lines.forEach(s=>{const m=s.match(/(?:^|\\s)([01]?\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?(?:\\.\\d+)?(?:$|\\s)/);if(m)times.push((m[1].length===1?"0"+m[1]:m[1])+":"+m[2]+(m[3]?":"+m[3]:""));});
     const pairs=[];for(let j=0;j+1<times.length;j+=2)pairs.push({in:times[j],out:times[j+1]});
-    return {pairs,incomplete:times.length%2===1,unreadable:lines.length>0&&times.length===0};
+    return {raw,lines,times,pairs,unmatchedTimes:times.length%2?times.slice(-1):[],incomplete:times.length%2===1,unreadable:lines.length>0&&times.length===0};
   }
   function parseRecord(wb,p) {
     const sn=wb.SheetNames.find(n=>/employee attendance record/i.test(n));if(!sn)throw Error("Employee Attendance Record sheet not found.");
@@ -663,8 +664,8 @@ async function renderDeliAttendanceImportPage() {
       for(let c=0;c<hdr.length;c++){const n=Number(hdr[c]);if(Number.isInteger(n)&&n>=1&&n<=31){while(cursor<dates.length&&Number(dates[cursor].slice(8,10))!==n)cursor++;if(cursor<dates.length){cols.push({c,date:dates[cursor]});cursor++;}}}
       if(cols.length!==dates.length)throw Error("Could not align date columns for biometric ID "+id+".");
       let end=i+2;while(end<rows.length&&!(rows[end]||[]).some(v=>/^user id\s*:?$/i.test(text(v))))end++;
-      cols.forEach(col=>{const pairs=[];let incomplete=false,unreadable=false;for(let rr=i+2;rr<end;rr++){const x=punch((rows[rr]||[])[col.c]);pairs.push(...x.pairs);incomplete=incomplete||x.incomplete;unreadable=unreadable||x.unreadable;}
-        if(pairs.length||incomplete||unreadable)out.push({id,name,date:col.date,pairs,incomplete,unreadable});});
+      cols.forEach(col=>{const pairs=[],rawCells=[],unmatchedTimes=[];let incomplete=false,unreadable=false;for(let rr=i+2;rr<end;rr++){const cellValue=(rows[rr]||[])[col.c];if(text(cellValue)==="")continue;const x=punch(cellValue);rawCells.push({sheetRow:rr+1,raw:x.raw,lines:x.lines,times:x.times,unmatchedTimes:x.unmatchedTimes});pairs.push(...x.pairs);incomplete=incomplete||x.incomplete;unreadable=unreadable||x.unreadable;unmatchedTimes.push(...x.unmatchedTimes.map(value=>({sheetRow:rr+1,value})));}
+        if(rawCells.length)out.push({id,name,date:col.date,pairs,incomplete,unreadable,rawCells,unmatchedTimes,sourceRowMissing:false});});
       i=end;
     }
     if(!out.length)throw Error("No punch records found in Employee Attendance Record.");
@@ -790,6 +791,8 @@ async function renderDeliAttendanceImportPage() {
       const result=await callPayrollApi("listBiometricMappings",{sessionToken:token}),mappings=Array.isArray(result.mappings)?result.mappings:[];
       const businessSettings=await callPayrollApi("getBusinessOperatingSchedule",{sessionToken:token});
       const operatingSchedule=businessSettings.current&&businessSettings.current.days?businessSettings.current:null;
+      const scheduleResult=await callPayrollApi("listWorkSchedules",{sessionToken:token,fromDate:period.start,toDate:period.end});
+      const workSchedules=Array.isArray(scheduleResult.schedules)?scheduleResult.schedules:[];
       const mappingIndex=new Map();
       mappings.forEach(m=>{
         const key=String(m.deviceId||"").trim().toUpperCase()+"|"+String(m.biometricUserId||"").trim().toUpperCase();
@@ -800,7 +803,20 @@ async function renderDeliAttendanceImportPage() {
       await yieldToBrowser();
       const abMap=new Map();abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!abMap.has(k))abMap.set(k,[]);abMap.get(k).push(a);});
       const existingKeys=new Set(records.map(r=>r.id+"|"+r.date));
-      abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false});existingKeys.add(k);}});
+      abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false,rawCells:[],unmatchedTimes:[],sourceRowMissing:true});existingKeys.add(k);}});
+      const scheduleIndex=new Map();
+      workSchedules.forEach(entry=>scheduleIndex.set(String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate,entry));
+      const mappingByEmployee=new Map();
+      mappings.filter(m=>String(m.deviceId||"").trim().toUpperCase()===device.toUpperCase()).forEach(m=>{
+        const key=String(m.employeeId||"").toUpperCase();if(!mappingByEmployee.has(key))mappingByEmployee.set(key,[]);mappingByEmployee.get(key).push(m);
+      });
+      // Create preview-only rows for scheduled workdays missing entirely from the Deli export.
+      workSchedules.filter(entry=>String(entry.status||"").toUpperCase()==="ACTIVE"&&String(entry.dayType||"").toUpperCase()==="WORK").forEach(entry=>{
+        const key=String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate;
+        if(existingKeys.has(key))return;
+        const candidates=(mappingByEmployee.get(String(entry.employeeId||"").toUpperCase())||[]).filter(m=>String(m.status||"").toUpperCase()==="ACTIVE"&&String(m.effectiveFrom||"").slice(0,10)<=entry.workDate&&(!m.effectiveTo||String(m.effectiveTo).slice(0,10)>=entry.workDate));
+        if(candidates.length===1){records.push({id:candidates[0].biometricUserId,name:candidates[0].employeeName||"",date:entry.workDate,pairs:[],incomplete:false,unreadable:false,rawCells:[],unmatchedTimes:[],sourceRowMissing:true});existingKeys.add(key);}
+      });
       const rows=records.map(r=>{
         const candidates=mappingIndex.get(device.toUpperCase()+"|"+r.id.toUpperCase())||[];
         const m=candidates.filter(x=>String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"").slice(0,10)<=r.date&&(!x.effectiveTo||String(x.effectiveTo).slice(0,10)>=r.date));
@@ -808,6 +824,20 @@ async function renderDeliAttendanceImportPage() {
         if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
         if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable punch cell");
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
+        const employeeId=mapped?String(mapped.employeeId||"").toUpperCase():"";
+        const schedule=employeeId?scheduleIndex.get(employeeId+"|"+r.date):null;
+        if(r.sourceRowMissing)issues.push("No source row in Deli report");
+        if(schedule&&String(schedule.status||"").toUpperCase()==="ACTIVE"){
+          const dayType=String(schedule.dayType||"").toUpperCase();
+          if(dayType==="WORK"&&!r.pairs.length)issues.push("No punches on scheduled workday");
+          if((dayType==="REST"||dayType==="OFF")&&r.pairs.length)issues.push("Punches on scheduled rest/off day");
+          if(dayType==="WORK"&&r.pairs.length&&schedule.shift){
+            const toMinutes=value=>{const parts=String(value||"").split(":").map(Number);return parts.length>=2?parts[0]*60+parts[1]:NaN;};
+            const startAt=toMinutes(schedule.shift.startTime),endAt=toMinutes(schedule.shift.endTime);
+            const punchTimes=r.pairs.flatMap(pair=>[pair.in,pair.out]).map(toMinutes);
+            if(Number.isFinite(startAt)&&Number.isFinite(endAt)&&endAt>startAt&&punchTimes.some(value=>Number.isFinite(value)&&(value<startAt||value>endAt)))issues.push("Punch outside assigned shift hours");
+          }
+        }else if(!r.pairs.length&&mapped){issues.push("Employee schedule not configured");}
         if(operatingSchedule){
           const dayKey=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"][new Date(r.date+"T00:00:00Z").getUTCDay()];
           const businessDay=operatingSchedule.days[dayKey];
@@ -829,7 +859,7 @@ async function renderDeliAttendanceImportPage() {
       const mappedCount=new Set(rows.filter(r=>r.mapped).map(r=>r.id+"|"+r.date)).size,issueCount=rows.reduce((n,r)=>n+r.issues.length,0);
       $id("deli-period").textContent=period.start+" to "+period.end;
       $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
-      $id("deli-source-summary").textContent=records.length+" populated employee-day rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+mappings.length+" mappings checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; outside-hours flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Monthly totals are reconciliation-only.";
+      $id("deli-source-summary").textContent=records.length+" employee-day preview rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+mappings.length+" mappings checked; "+workSchedules.length+" employee schedule rows checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; business-hour flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Employee shift checks require an active dated schedule. Monthly totals are reconciliation-only.";
       const body=$id("deli-body");body.innerHTML="";
       const visibleRows=rows.slice(0,1500),chunkSize=150;
       for(let start=0;start<visibleRows.length;start+=chunkSize){
@@ -838,7 +868,9 @@ async function renderDeliAttendanceImportPage() {
           const who=r.mapped?r.mapped.employeeId+" — "+(r.mapped.employeeName||"Mapped employee"):"UNMATCHED";
           const pairs=r.pairs.map(x=>x.in+" → "+x.out).join("; ")||"No complete pair";
           const notes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ")||"—";
-          return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td></tr>";
+          const rawDetails=r.rawCells&&r.rawCells.length?r.rawCells.map(cell=>"Sheet row "+cell.sheetRow+" | raw: "+cell.raw+" | parsed: "+(cell.times.join(", ")||"none")+" | unmatched: "+(cell.unmatchedTimes.join(", ")||"none")).join("\n"):"No non-empty punch cells in the Deli record.";
+          const rawHtml='<details class="deli-raw"><summary>'+(r.rawCells?r.rawCells.length:0)+' source cell(s)</summary><pre>'+esc(rawDetails)+'</pre></details>';
+          return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+rawHtml+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td></tr>";
         }).join(""));
         await yieldToBrowser();
       }
