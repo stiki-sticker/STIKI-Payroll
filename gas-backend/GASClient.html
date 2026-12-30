@@ -588,6 +588,9 @@ async function renderDeliAttendanceImportPage() {
     '<div class="deli-progress-meta"><span id="deli-progress-detail">Waiting to start</span><span id="deli-progress-elapsed">Elapsed 0:00</span></div>',
     '<div class="deli-progress-steps" id="deli-progress-steps"><div class="deli-progress-step">1. Files</div><div class="deli-progress-step">2. SheetJS</div><div class="deli-progress-step">3. Parse reports</div><div class="deli-progress-step">4. Match IDs</div><div class="deli-progress-step">5. Build preview</div></div></div>',
     '<p id="deli-message" class="auth-message" role="status" hidden></p></section>',
+    '<section class="content-card" id="deli-id-summary" hidden><h2>Biometric ID diagnostic</h2><p id="deli-id-summary-note" class="deli-muted"></p>',
+    '<div class="deli-table-wrap"><table class="deli-table"><thead><tr><th>Biometric ID</th><th>Report name(s)</th><th>Dates</th><th>Days</th><th>Punch pairs</th><th>Mapping candidates</th></tr></thead><tbody id="deli-id-summary-body"></tbody></table></div>',
+    '<p class="deli-muted">Read-only diagnostic. Candidate mappings are shown regardless of device or effective date; they are not treated as valid mappings.</p></section>',
     '<section class="content-card" id="deli-results" hidden><h2>Validation summary</h2><p id="deli-period" class="deli-muted"></p>',
     '<div class="deli-metrics"><div class="deli-metric"><strong id="deli-days">0</strong><span>Employee-days</span></div>',
     '<div class="deli-metric"><strong id="deli-pairs">0</strong><span>Punch pairs</span></div>',
@@ -621,7 +624,7 @@ async function renderDeliAttendanceImportPage() {
     updateProgress(ok?100:Number($id("deli-progress-bar").getAttribute("aria-valuenow")||0),ok?"Preview ready":"Preview stopped",detail,ok?5:currentProgressStep,ok?"done":"failed");
     if(ok)[...$id("deli-progress-steps").children].forEach((node,index)=>{node.className="deli-progress-step done";node.textContent="✓ "+(index+1)+". "+progressSteps[index];});
   }
-  $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
+  $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
   let XLSXLib = null;
   const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
   function periodOf(wb) {
@@ -747,7 +750,7 @@ async function renderDeliAttendanceImportPage() {
     return XLSXLib;
   }
   $id("deli-run").addEventListener("click",async()=>{
-    const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";$id("deli-results").hidden=true;
+    const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";
     progressStartedAt=Date.now();if(progressTimer)clearInterval(progressTimer);progressTimer=setInterval(()=>{const elapsed=Math.max(0,Math.floor((Date.now()-progressStartedAt)/1000));$id("deli-progress-elapsed").textContent="Elapsed "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0");},1000);
     updateProgress(3,"Checking selected files","Validating the three report files and device ID",0);
     await yieldToBrowser();
@@ -822,6 +825,42 @@ async function renderDeliAttendanceImportPage() {
         await yieldToBrowser();
       }
       if(rows.length>1500)$id("deli-source-summary").textContent+=" Table limited to first 1,500 rows.";
+
+      // Build an independent, read-only biometric ID summary from all parsed rows.
+      // Mapping candidates deliberately ignore device/date/status here so admins can
+      // see why an ID failed the stricter effective mapping check above.
+      const idGroups=new Map();
+      rows.forEach(r=>{
+        const key=String(r.id||"").trim();
+        if(!key)return;
+        if(!idGroups.has(key))idGroups.set(key,{id:key,names:new Set(),dates:[],days:0,pairs:0,mappedDays:0,candidates:[]});
+        const g=idGroups.get(key);
+        if(r.name)g.names.add(r.name);
+        g.dates.push(r.date);
+        g.days++;
+        g.pairs+=r.pairs.length;
+        if(r.mapped)g.mappedDays++;
+      });
+      const mappingsByBioId=new Map();
+      mappings.forEach(m=>{
+        const key=String(m.biometricUserId||"").trim().toUpperCase();
+        if(!mappingsByBioId.has(key))mappingsByBioId.set(key,[]);
+        mappingsByBioId.get(key).push(m);
+      });
+      const idSummary=[...idGroups.values()].sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
+      const summaryBody=$id("deli-id-summary-body");
+      summaryBody.innerHTML=idSummary.map(g=>{
+        const dates=g.dates.filter(Boolean).sort();
+        const candidates=mappingsByBioId.get(g.id.toUpperCase())||[];
+        const candidateText=candidates.length?candidates.map(m=>
+          [m.employeeId,m.employeeName,m.deviceId,m.status,m.effectiveFrom+" to "+(m.effectiveTo||"open")].filter(Boolean).join(" · ")
+        ).join(" | "):"No biometric ID match in mappings";
+        return "<tr><td>"+esc(g.id)+"</td><td>"+esc([...g.names].join(" / ")||"Name not present in record")+"</td><td>"+
+          esc((dates[0]||"—")+" to "+(dates[dates.length-1]||"—"))+"</td><td>"+g.days+"</td><td>"+g.pairs+"</td><td>"+esc(candidateText)+"</td></tr>";
+      }).join("");
+      $id("deli-id-summary-note").textContent=idSummary.length+" unique biometric IDs found across "+rows.length+
+        " employee-day rows. The mapping candidate column checks biometric IDs across all configured devices and dates; it does not override device or effective-date validation.";
+      $id("deli-id-summary").hidden=false;
       $id("deli-results").hidden=false;finishProgress(true,"All preview checks completed. No attendance or payroll data was written.");message("Preview completed. No attendance or payroll data was written.","success");
       console.info("STIKI Deli preview", {period,records:records.length,abnormal:abnormal.length,statistics:stats.length,mappings:mappings.length,issueCount});
     }catch(e){console.error(e);finishProgress(false,e.message||"Preview failed. Correct the issue and retry.");message(e.message||"Deli preview failed.","error");}
