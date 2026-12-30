@@ -788,6 +788,8 @@ async function renderDeliAttendanceImportPage() {
       message("Checking effective-dated STIKI biometric mappings…","");
       await yieldToBrowser();
       const result=await callPayrollApi("listBiometricMappings",{sessionToken:token}),mappings=Array.isArray(result.mappings)?result.mappings:[];
+      const businessSettings=await callPayrollApi("getBusinessOperatingSchedule",{sessionToken:token});
+      const operatingSchedule=businessSettings.current&&businessSettings.current.days?businessSettings.current:null;
       const mappingIndex=new Map();
       mappings.forEach(m=>{
         const key=String(m.deviceId||"").trim().toUpperCase()+"|"+String(m.biometricUserId||"").trim().toUpperCase();
@@ -806,6 +808,20 @@ async function renderDeliAttendanceImportPage() {
         if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
         if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable punch cell");
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
+        if(operatingSchedule){
+          const dayKey=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"][new Date(r.date+"T00:00:00Z").getUTCDay()];
+          const businessDay=operatingSchedule.days[dayKey];
+          if(businessDay){
+            if(!businessDay.open&&r.pairs.length)issues.push("Punches on business-closed day");
+            else if(!businessDay.open&&!r.pairs.length)issues.push("Business closed");
+            else if(businessDay.open&&r.pairs.length){
+              const toMinutes=value=>{const parts=String(value||"").split(":").map(Number);return parts.length>=2?parts[0]*60+parts[1]:NaN;};
+              const openAt=toMinutes(businessDay.openTime),closeAt=toMinutes(businessDay.closeTime);
+              const punchTimes=r.pairs.flatMap(pair=>[pair.in,pair.out]).map(toMinutes);
+              if(punchTimes.some(value=>Number.isFinite(value)&&(value<openAt||value>closeAt)))issues.push("Outside business hours");
+            }
+          }
+        }
         return {...r,mapped,ab,issues};
       });
       updateProgress(90,"Preparing validation preview","Calculating summary counts and rendering employee-day results",4);
@@ -813,7 +829,7 @@ async function renderDeliAttendanceImportPage() {
       const mappedCount=new Set(rows.filter(r=>r.mapped).map(r=>r.id+"|"+r.date)).size,issueCount=rows.reduce((n,r)=>n+r.issues.length,0);
       $id("deli-period").textContent=period.start+" to "+period.end;
       $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
-      $id("deli-source-summary").textContent=records.length+" populated employee-day rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+mappings.length+" mappings checked. Monthly totals are reconciliation-only.";
+      $id("deli-source-summary").textContent=records.length+" populated employee-day rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+mappings.length+" mappings checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; outside-hours flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Monthly totals are reconciliation-only.";
       const body=$id("deli-body");body.innerHTML="";
       const visibleRows=rows.slice(0,1500),chunkSize=150;
       for(let start=0;start<visibleRows.length;start+=chunkSize){
