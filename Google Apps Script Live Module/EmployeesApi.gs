@@ -741,6 +741,17 @@ function updateEmployee_(actor, employeeId, data) {
         departmentId: employee.departmentId,
         positionId: employee.positionId
       });
+
+    // Revoke sessions while still holding ScriptLock. Failure is a warning,
+    // not a reason to undo an already-audited employee/account status change.
+    if (linkedAccount && previousStatus !== employee.status && employee.status !== "ACTIVE") {
+      try {
+        revokeUserSessionsUnlocked_(linkedAccount.userId);
+      } catch (sessionError) {
+        sessionRevocationWarning = "Employee status was updated, but active sessions could not be fully revoked: " + sessionError.message;
+        console.error(sessionRevocationWarning);
+      }
+    }
   } catch (error) {
     let rollbackFailed = false;
     if (employeeSnapshot && employeeRowNumber) {
@@ -765,15 +776,6 @@ function updateEmployee_(actor, employeeId, data) {
     throw error;
   } finally {
     lock.releaseLock();
-  }
-
-  if (linkedAccount && previousStatus !== employee.status && employee.status !== "ACTIVE") {
-    try {
-      revokeUserSessionsUnlocked_(linkedAccount.userId);
-    } catch (sessionError) {
-      sessionRevocationWarning = "Employee status was updated, but active sessions could not be fully revoked: " + sessionError.message;
-      console.error(sessionRevocationWarning);
-    }
   }
 
   return {
