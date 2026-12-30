@@ -128,17 +128,64 @@ function deactivateHoliday_(actor, body) {
   }
 }
 function seedPhilippineHolidayCalendar_(actor) {
-  const entries=[
-    ["2026-11-01","All Saints Day","SPECIAL"],["2026-11-02","All Souls Day","SPECIAL"],["2026-11-30","Bonifacio Day","REGULAR"],["2026-12-08","Immaculate Conception","SPECIAL"],["2026-12-24","Christmas Eve","SPECIAL"],["2026-12-25","Christmas Day","REGULAR"],["2026-12-30","Rizal Day","REGULAR"],["2026-12-31","Last Day of the Year","SPECIAL"],["2027-01-01","New Year's Day","REGULAR"],["2027-02-06","Chinese New Year","SPECIAL"],["2027-03-25","Maundy Thursday","REGULAR"],["2027-03-26","Good Friday","REGULAR"],["2027-03-27","Black Saturday","SPECIAL"],["2027-04-09","Araw ng Kagitingan","REGULAR"],["2027-05-01","Labor Day","REGULAR"],["2027-06-12","Independence Day","REGULAR"],["2027-08-21","Ninoy Aquino Day","SPECIAL"],["2027-08-30","National Heroes Day","REGULAR"],["2027-11-01","All Saints Day","SPECIAL"],["2027-11-02","All Souls Day","SPECIAL"],["2027-11-30","Bonifacio Day","REGULAR"],["2027-12-08","Immaculate Conception","SPECIAL"],["2027-12-24","Christmas Eve","SPECIAL"],["2027-12-25","Christmas Day","REGULAR"],["2027-12-30","Rizal Day","REGULAR"],["2027-12-31","Last Day of the Year","SPECIAL"]
+  // Explicit admin action; serialized and idempotent by active PH holiday date.
+  const entries = [
+    ["2026-11-01","All Saints Day","SPECIAL"],["2026-11-02","All Souls Day","SPECIAL"],
+    ["2026-11-30","Bonifacio Day","REGULAR"],["2026-12-08","Immaculate Conception","SPECIAL"],
+    ["2026-12-24","Christmas Eve","SPECIAL"],["2026-12-25","Christmas Day","REGULAR"],
+    ["2026-12-30","Rizal Day","REGULAR"],["2026-12-31","Last Day of the Year","SPECIAL"],
+    ["2027-01-01","New Year's Day","REGULAR"],["2027-02-06","Chinese New Year","SPECIAL"],
+    ["2027-03-25","Maundy Thursday","REGULAR"],["2027-03-26","Good Friday","REGULAR"],
+    ["2027-03-27","Black Saturday","SPECIAL"],["2027-04-09","Araw ng Kagitingan","REGULAR"],
+    ["2027-05-01","Labor Day","REGULAR"],["2027-06-12","Independence Day","REGULAR"],
+    ["2027-08-21","Ninoy Aquino Day","SPECIAL"],["2027-08-30","National Heroes Day","REGULAR"],
+    ["2027-11-01","All Saints Day","SPECIAL"],["2027-11-02","All Souls Day","SPECIAL"],
+    ["2027-11-30","Bonifacio Day","REGULAR"],["2027-12-08","Immaculate Conception","SPECIAL"],
+    ["2027-12-24","Christmas Eve","SPECIAL"],["2027-12-25","Christmas Day","REGULAR"],
+    ["2027-12-30","Rizal Day","REGULAR"],["2027-12-31","Last Day of the Year","SPECIAL"]
   ];
-  const {sheet,map}=holidaySheet_(), rows=sheet.getLastRow()>1?sheet.getRange(2,1,sheet.getLastRow()-1,sheet.getLastColumn()).getValues():[];
-  let inserted=0,existing=0;
-  entries.forEach(entry=>{
-    const found=rows.some(row=>holidayDateString_(row[map.Holiday_Date])===entry[0]&&String(row[map.Region]||"PH").toUpperCase()==="PH"&&String(row[map.Status]||"ACTIVE").toUpperCase()==="ACTIVE");
-    if(found){existing++;return;}
-    const row=new Array(sheet.getLastColumn()).fill("");
-    row[map.Holiday_ID]=Utilities.getUuid();row[map.Holiday_Date]=entry[0];row[map.Holiday_Name]=entry[1];row[map.Holiday_Type]=entry[2];row[map.Region]="PH";row[map.Status]="ACTIVE";sheet.appendRow(row);inserted++;
-  });
-  writeAuditLog_(actor.userId,actor.role,"SEED_PHILIPPINE_HOLIDAY_CALENDAR","HOLIDAY_CALENDAR","PH-2026-2027",{inserted:inserted,existing:existing});
-  return {ok:true,inserted:inserted,existing:existing};
+  const { sheet, map } = holidaySheet_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  const appendedRows = [];
+  try {
+    const rows = sheet.getLastRow() > 1
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+    const activeKeys = {};
+    rows.forEach(row => {
+      if (String(row[map.Status] || "ACTIVE").toUpperCase() !== "ACTIVE") return;
+      activeKeys[holidayDateString_(row[map.Holiday_Date]) + "|" +
+        String(row[map.Region] || "PH").trim().toUpperCase()] = true;
+    });
+    let inserted = 0;
+    let existing = 0;
+    entries.forEach(entry => {
+      const key = entry[0] + "|PH";
+      if (activeKeys[key]) { existing++; return; }
+      const row = new Array(sheet.getLastColumn()).fill("");
+      row[map.Holiday_ID] = Utilities.getUuid();
+      row[map.Holiday_Date] = entry[0];
+      row[map.Holiday_Name] = entry[1];
+      row[map.Holiday_Type] = entry[2];
+      row[map.Region] = "PH";
+      row[map.Status] = "ACTIVE";
+      const rowNumber = sheet.getLastRow() + 1;
+      sheet.appendRow(row);
+      appendedRows.push(rowNumber);
+      activeKeys[key] = true;
+      inserted++;
+    });
+    appendAuditLogLocked_(actor.userId, actor.role,
+      "SEED_PHILIPPINE_HOLIDAY_CALENDAR", "HOLIDAY_CALENDAR", "PH-2026-2027",
+      { inserted: inserted, existing: existing });
+    return { ok: true, inserted: inserted, existing: existing };
+  } catch (error) {
+    appendedRows.sort((a, b) => b - a).forEach(rowNumber => {
+      try { if (sheet.getLastRow() >= rowNumber) sheet.deleteRow(rowNumber); }
+      catch (rollbackError) { console.error("Holiday seed rollback failed at row " + rowNumber + ": " + rollbackError.message); }
+    });
+    throw error;
+  } finally {
+    lock.releaseLock();
+  }
 }
