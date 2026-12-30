@@ -464,6 +464,8 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
   let linkedAccount = null;
   let previousEmployeeStatus = "";
   let previousAccountStatus = "";
+  let previousEmployeeUpdatedAt = null;
+  let previousAccountUpdatedAt = null;
   let employeeRowNumber = 0;
   let accountRowNumber = 0;
   let employeeWritten = false;
@@ -489,6 +491,7 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
         throw new Error("This employee was permanently deleted and cannot be restored or changed.");
       }
       previousEmployeeStatus = normalizeStatus_(employeeValues[i][employeeMap.Status]);
+      previousEmployeeUpdatedAt = employeeValues[i][employeeMap.Updated_At];
     }
     if (!employeeRowNumber) throw new Error("Employee record not found.");
 
@@ -507,6 +510,7 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
       }
       accountRowNumber = linkedAccount.rowNumber;
       previousAccountStatus = linkedAccount.status;
+      previousAccountUpdatedAt = userSheet.getRange(accountRowNumber, userMap.Updated_At + 1).getValue();
     }
 
     // IMPORTANT: Do not call setUserStatus_ here. That helper also changes
@@ -537,6 +541,7 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
       if (employeeWritten) {
         try {
           employeeSheet.getRange(employeeRowNumber, employeeMap.Status + 1).setValue(previousEmployeeStatus);
+          employeeSheet.getRange(employeeRowNumber, employeeMap.Updated_At + 1).setValue(previousEmployeeUpdatedAt);
         } catch (rollbackEmployeeError) {
           console.error("Employee lifecycle rollback failed: " + rollbackEmployeeError.message);
         }
@@ -544,6 +549,7 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
       if (accountWritten) {
         try {
           userSheet.getRange(accountRowNumber, userMap.Status + 1).setValue(previousAccountStatus);
+          userSheet.getRange(accountRowNumber, userMap.Updated_At + 1).setValue(previousAccountUpdatedAt);
         } catch (rollbackAccountError) {
           console.error("Employee account lifecycle rollback failed: " + rollbackAccountError.message);
         }
@@ -584,26 +590,43 @@ function updateEmployee_(actor, employeeId, data) {
   if (data && data.lifecycleAction) {
     return updateEmployeeLifecycle_(currentActor, employeeId, data.lifecycleAction);
   }
+
   const id = normalizeEmployeeId_(employeeId);
   if (!id) throw new Error("Employee ID is required.");
   const employee = {
-    firstName: employeeDirectoryText_(data.firstName), middleName: employeeDirectoryText_(data.middleName),
-    lastName: employeeDirectoryText_(data.lastName), email: employeeDirectoryText_(data.email).toLowerCase(),
-    mobile: employeeDirectoryText_(data.mobile), departmentId: employeeDirectoryText_(data.departmentId),
-    positionId: employeeDirectoryText_(data.positionId), employmentType: employeeDirectoryText_(data.employmentType).toUpperCase(),
-    hireDate: employeeDirectoryText_(data.hireDate), basicSalary: data.basicSalary === "" || data.basicSalary == null ? "" : Number(data.basicSalary),
+    firstName: employeeDirectoryText_(data.firstName),
+    middleName: employeeDirectoryText_(data.middleName),
+    lastName: employeeDirectoryText_(data.lastName),
+    email: employeeDirectoryText_(data.email).toLowerCase(),
+    mobile: employeeDirectoryText_(data.mobile),
+    departmentId: employeeDirectoryText_(data.departmentId),
+    positionId: employeeDirectoryText_(data.positionId),
+    employmentType: employeeDirectoryText_(data.employmentType).toUpperCase(),
+    hireDate: employeeDirectoryText_(data.hireDate),
+    basicSalary: data.basicSalary === "" || data.basicSalary == null ? "" : Number(data.basicSalary),
     status: employeeDirectoryText_(data.status).toUpperCase(),
     employmentCategory: employeeDirectoryText_(data.employmentCategory).toUpperCase(),
     lastWorkingDay: employeeDirectoryText_(data.lastWorkingDay)
   };
+
   if (!employee.firstName || !employee.lastName) throw new Error("First name and last name are required.");
-  if (employee.firstName.length > 100 || employee.middleName.length > 100 || employee.lastName.length > 100) throw new Error("Name fields must be 100 characters or fewer.");
-  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(employee.email) || employee.email.length > 254) throw new Error("Enter a valid employee email address.");
+  if ([employee.firstName, employee.middleName, employee.lastName].some(v => v.length > 100)) {
+    throw new Error("Name fields must be 100 characters or fewer.");
+  }
+  if (!/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(employee.email) || employee.email.length > 254) {
+    throw new Error("Enter a valid employee email address.");
+  }
   if (!employee.departmentId || !employee.positionId) throw new Error("Select a department and position.");
-  if (![ "FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL" ].includes(employee.employmentType)) throw new Error("Select a valid employment type.");
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) || isNaN(new Date(employee.hireDate + "T00:00:00").getTime())) throw new Error("Enter a valid hire date.");
-  if (employee.basicSalary !== "" && (!Number.isFinite(employee.basicSalary) || employee.basicSalary < 0)) throw new Error("Basic salary must be a valid non-negative amount.");
-  if (![ "ACTIVE", "INACTIVE" ].includes(employee.status)) throw new Error("Select a valid employee status.");
+  if (!["FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL"].includes(employee.employmentType)) {
+    throw new Error("Select a valid employment type.");
+  }
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(employee.hireDate) ||
+      !employeeRosterIsValidDate_(employee.hireDate)) throw new Error("Enter a valid hire date.");
+  if (employee.basicSalary !== "" &&
+      (!Number.isFinite(employee.basicSalary) || employee.basicSalary < 0)) {
+    throw new Error("Basic salary must be a valid non-negative amount.");
+  }
+  if (!["ACTIVE", "INACTIVE"].includes(employee.status)) throw new Error("Select a valid employee status.");
   if (employee.employmentCategory &&
       !APP_CONFIG.EMPLOYMENT_CATEGORIES.includes(employee.employmentCategory)) {
     throw new Error("Select a valid employment category.");
@@ -614,87 +637,156 @@ function updateEmployee_(actor, employeeId, data) {
   if (employee.status === "ACTIVE" && employee.lastWorkingDay) {
     throw new Error("An active employee cannot have a last working day.");
   }
-  if (employee.lastWorkingDay && employee.hireDate && employee.lastWorkingDay < employee.hireDate) {
+  if (employee.lastWorkingDay && employee.lastWorkingDay < employee.hireDate) {
     throw new Error("Last working day cannot be earlier than the hire date.");
   }
 
-  // The Edit Profile status field must use the same lifecycle path as the
-  // directory actions so linked account access cannot become out of sync.
-  const existingEmployee = getEmployeeForEdit_(id);
-  if (existingEmployee.status !== employee.status) {
-    let lifecycleAction = "";
-    if (existingEmployee.status === "ACTIVE" && employee.status === "INACTIVE") {
-      lifecycleAction = "DEACTIVATE";
-    } else if (existingEmployee.status === "INACTIVE" && employee.status === "ACTIVE") {
-      lifecycleAction = "REACTIVATE";
-    } else {
-      throw new Error("Archived employees must be restored before changing their status.");
-    }
-    updateEmployeeLifecycle_(actor, id, lifecycleAction);
-  }
+  const employeeSheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
+  const employeeMap = getHeaderMap_(employeeSheet);
+  requireColumns_(employeeMap, [
+    "Employee_ID", "First_Name", "Middle_Name", "Last_Name", "Email", "Mobile",
+    "Department_ID", "Position_ID", "Employment_Type", "Hire_Date", "Basic_Salary",
+    "Status", "Updated_At", "Permanently_Deleted_At"
+  ]);
 
-  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
-  const map = getHeaderMap_(sheet);
-  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Updated_At","Permanently_Deleted_At"]);
+  const userSheet = getUsersSheet_();
+  const userMap = getHeaderMap_(userSheet);
+  requireColumns_(userMap, ["User_ID", "Employee_ID", "Role", "Status", "Updated_At"]);
+
   const lock = LockService.getScriptLock();
+  let employeeRowNumber = 0;
+  let employeeSnapshot = null;
+  let linkedAccount = null;
+  let accountSnapshot = null;
+  let accountRowNumber = 0;
+  let sessionRevocationWarning = "";
+  let previousStatus = "";
+
   lock.waitLock(15000);
-  let rowNumber = 0;
-  let snapshot = null;
   try {
-    requireEmployeeEditPermission_(actor);
+    const authorizedActor = requireEmployeeEditPermission_(actor);
     validateEmployeeDepartmentPosition_(employee.departmentId, employee.positionId);
-    const values = sheet.getDataRange().getValues();
+
+    const values = employeeSheet.getDataRange().getValues();
     let originalEmail = "";
     for (let i = 1; i < values.length; i++) {
-      const existingId = normalizeEmployeeId_(values[i][map.Employee_ID]);
+      const existingId = normalizeEmployeeId_(values[i][employeeMap.Employee_ID]);
+      const existingEmail = employeeDirectoryText_(values[i][employeeMap.Email]).toLowerCase();
       if (existingId === id) {
-        if (rowNumber) throw new Error("Duplicate Employee_ID detected.");
-        if (values[i][map.Permanently_Deleted_At]) {
+        if (employeeRowNumber) throw new Error("Duplicate Employee_ID detected.");
+        if (values[i][employeeMap.Permanently_Deleted_At]) {
           throw new Error("This employee was permanently deleted and cannot be edited or restored.");
         }
-        rowNumber = i + 1;
-        originalEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
-      }
-      const existingEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
-      if (existingId !== id && existingEmail && existingEmail === employee.email) {
+        employeeRowNumber = i + 1;
+        employeeSnapshot = values[i].slice();
+        originalEmail = existingEmail;
+        previousStatus = normalizeStatus_(values[i][employeeMap.Status]);
+      } else if (existingEmail && existingEmail === employee.email) {
         throw new Error("Another employee record already uses this email address.");
       }
     }
-    if (!rowNumber) throw new Error("Employee record not found.");
+    if (!employeeRowNumber) throw new Error("Employee record not found.");
     if (originalEmail && originalEmail !== employee.email && getUserByEmployeeId_(id)) {
       throw new Error("This employee email is linked to a sign-in account. Update the Firebase account email workflow before changing it here.");
     }
-
-    snapshot = sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn()).getValues()[0];
-    const set = (column, value) => sheet.getRange(rowNumber, map[column] + 1).setValue(value);
-    set("First_Name", employee.firstName); set("Middle_Name", employee.middleName); set("Last_Name", employee.lastName);
-    set("Email", employee.email); set("Mobile", employee.mobile); set("Department_ID", employee.departmentId); set("Position_ID", employee.positionId);
-    set("Employment_Type", employee.employmentType); set("Hire_Date", new Date(employee.hireDate + "T00:00:00"));
-    set("Basic_Salary", employee.basicSalary); set("Status", employee.status); set("Updated_At", new Date());
-    if (map.Employment_Category !== undefined) set("Employment_Category", employee.employmentCategory);
-    if (map.Last_Working_Day !== undefined) set("Last_Working_Day", employee.lastWorkingDay ? new Date(employee.lastWorkingDay + "T00:00:00") : "");
-    if (map.Employment_Details_Status !== undefined) {
-      set("Employment_Details_Status", employee.employmentType && employee.hireDate ? "VERIFIED" : "PENDING_VERIFICATION");
+    if (previousStatus !== employee.status &&
+        !((previousStatus === "ACTIVE" && employee.status === "INACTIVE") ||
+          (previousStatus === "INACTIVE" && employee.status === "ACTIVE"))) {
+      throw new Error("Archived employees must be restored before changing their status.");
     }
 
-    appendAuditLogLocked_(currentActor.userId, currentActor.role, "UPDATE_EMPLOYEE", "EMPLOYEE", id, {
-      departmentId: employee.departmentId, positionId: employee.positionId
-    });
-  } catch (error) {
-    if (snapshot && rowNumber) {
-      try { sheet.getRange(rowNumber, 1, 1, snapshot.length).setValues([snapshot]); }
-      catch (rollbackError) {
-        console.error("Employee profile rollback failed: " + rollbackError.message);
-        throw new Error(error.message + " Employee rollback also failed; administrator reconciliation is required.");
+    linkedAccount = getUserByEmployeeId_(id);
+    if (linkedAccount) {
+      if (linkedAccount.role !== APP_CONFIG.ROLES.EMPLOYEE) {
+        throw new Error("The linked account is not an employee account. Resolve the account role before changing employee status.");
       }
+      accountRowNumber = linkedAccount.rowNumber;
+      accountSnapshot = userSheet.getRange(accountRowNumber, 1, 1, userSheet.getLastColumn()).getValues()[0];
+    }
+
+    const setEmployee = (column, value) => {
+      if (employeeMap[column] !== undefined) {
+        employeeSheet.getRange(employeeRowNumber, employeeMap[column] + 1).setValue(value);
+      }
+    };
+    const now = new Date();
+    setEmployee("First_Name", employee.firstName);
+    setEmployee("Middle_Name", employee.middleName);
+    setEmployee("Last_Name", employee.lastName);
+    setEmployee("Email", employee.email);
+    setEmployee("Mobile", employee.mobile);
+    setEmployee("Department_ID", employee.departmentId);
+    setEmployee("Position_ID", employee.positionId);
+    setEmployee("Employment_Type", employee.employmentType);
+    setEmployee("Hire_Date", new Date(employee.hireDate + "T00:00:00"));
+    setEmployee("Basic_Salary", employee.basicSalary);
+    setEmployee("Status", employee.status);
+    setEmployee("Updated_At", now);
+    setEmployee("Employment_Category", employee.employmentCategory);
+    setEmployee("Last_Working_Day", employee.lastWorkingDay
+      ? new Date(employee.lastWorkingDay + "T00:00:00") : "");
+    setEmployee("Employment_Details_Status", "VERIFIED");
+
+    if (linkedAccount && previousStatus !== employee.status) {
+      const accountStatus = employee.status === "ACTIVE"
+        ? APP_CONFIG.ACCOUNT_STATUS.ACTIVE : APP_CONFIG.ACCOUNT_STATUS.INACTIVE;
+      userSheet.getRange(accountRowNumber, userMap.Status + 1).setValue(accountStatus);
+      userSheet.getRange(accountRowNumber, userMap.Updated_At + 1).setValue(now);
+    }
+
+    appendAuditLogLocked_(authorizedActor.userId, authorizedActor.role,
+      "UPDATE_EMPLOYEE", "EMPLOYEE", id, {
+        previousStatus: previousStatus,
+        newStatus: employee.status,
+        departmentId: employee.departmentId,
+        positionId: employee.positionId
+      });
+  } catch (error) {
+    let rollbackFailed = false;
+    if (employeeSnapshot && employeeRowNumber) {
+      try {
+        employeeSheet.getRange(employeeRowNumber, 1, 1, employeeSnapshot.length).setValues([employeeSnapshot]);
+      } catch (rollbackError) {
+        rollbackFailed = true;
+        console.error("Employee profile rollback failed: " + rollbackError.message);
+      }
+    }
+    if (accountSnapshot && accountRowNumber) {
+      try {
+        userSheet.getRange(accountRowNumber, 1, 1, accountSnapshot.length).setValues([accountSnapshot]);
+      } catch (rollbackError) {
+        rollbackFailed = true;
+        console.error("Employee account rollback failed: " + rollbackError.message);
+      }
+    }
+    if (rollbackFailed) {
+      throw new Error(error.message + " Employee/account rollback also failed; administrator reconciliation is required.");
     }
     throw error;
   } finally {
     lock.releaseLock();
   }
-  return {ok:true,employeeId:id,message:"Employee record updated successfully."};
-}
 
+  if (linkedAccount && previousStatus !== employee.status && employee.status !== "ACTIVE") {
+    try {
+      revokeUserSessionsUnlocked_(linkedAccount.userId);
+    } catch (sessionError) {
+      sessionRevocationWarning = "Employee status was updated, but active sessions could not be fully revoked: " + sessionError.message;
+      console.error(sessionRevocationWarning);
+    }
+  }
+
+  return {
+    ok: true,
+    employeeId: id,
+    status: employee.status,
+    accountStatus: linkedAccount
+      ? (employee.status === "ACTIVE" ? APP_CONFIG.ACCOUNT_STATUS.ACTIVE : APP_CONFIG.ACCOUNT_STATUS.INACTIVE)
+      : "NO_LINKED_ACCOUNT",
+    sessionRevocationWarning: sessionRevocationWarning,
+    message: sessionRevocationWarning || "Employee record updated successfully."
+  };
+}
 
 /** Returns edit-form fields only after the edit permission has been verified. */
 function getEmployeeForEdit_(employeeId) {
