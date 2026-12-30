@@ -686,31 +686,63 @@ async function renderDeliAttendanceImportPage() {
       XLSXLib=window.XLSX;
       return XLSXLib;
     }
-    if(XLSXLib)return XLSXLib;
-    await new Promise((resolve,reject)=>{
-      const existing=document.querySelector('script[data-stiki-sheetjs="0.20.3"]');
-      if(existing){
-        existing.addEventListener("load",resolve,{once:true});
-        existing.addEventListener("error",()=>reject(Error("SheetJS browser build failed to load from the CDN.")),{once:true});
-        if(window.XLSX&&typeof window.XLSX.read==="function")resolve();
-        return;
-      }
-      const script=document.createElement("script");
-      script.src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
-      script.async=true;
-      script.dataset.stikiSheetjs="0.20.3";
-      script.onload=resolve;
-      script.onerror=()=>reject(Error("SheetJS browser build failed to load. The CDN opened in a separate tab, but the app could not load the script. Check browser console/network restrictions."));
-      document.head.appendChild(script);
-      setTimeout(()=>{
-        if(!(window.XLSX&&typeof window.XLSX.read==="function")){
-          reject(Error("SheetJS browser build did not initialize within 30 seconds."));
-        }
-      },30000);
-    });
-    if(!window.XLSX||typeof window.XLSX.read!=="function"){
-      throw Error("SheetJS loaded but its XLSX browser API was not initialized.");
+    if(XLSXLib&&typeof XLSXLib.read==="function")return XLSXLib;
+
+    const selector='script[data-stiki-sheetjs="0.20.3"]';
+    let script=document.querySelector(selector);
+
+    // A previous attempt may have left behind a loaded/failed tag without
+    // initializing the global. Reusing its already-fired events would hang.
+    if(script&&(script.dataset.stikiState==="loaded"||script.dataset.stikiState==="failed")){
+      script.remove();
+      script=null;
     }
+
+    await new Promise((resolve,reject)=>{
+      let settled=false;
+      let timeoutId=null;
+      const finish=(error)=>{
+        if(settled)return;
+        settled=true;
+        if(timeoutId!==null)clearTimeout(timeoutId);
+        if(error){
+          if(script&&script.dataset.stikiState!=="loaded")script.remove();
+          reject(error);
+        }else if(window.XLSX&&typeof window.XLSX.read==="function"){
+          if(script)script.dataset.stikiState="loaded";
+          resolve();
+        }else{
+          if(script)script.remove();
+          reject(Error("SheetJS script loaded, but window.XLSX.read is unavailable. The CDN build did not initialize in this Apps Script frame."));
+        }
+      };
+
+      if(!script){
+        script=document.createElement("script");
+        script.src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+        script.async=true;
+        script.dataset.stikiSheetjs="0.20.3";
+        script.dataset.stikiState="loading";
+      }
+
+      script.addEventListener("load",()=>finish(null),{once:true});
+      script.addEventListener("error",()=>{
+        script.dataset.stikiState="failed";
+        finish(Error("SheetJS browser build failed to load from the CDN. Check the Apps Script frame's network/console errors."));
+      },{once:true});
+
+      timeoutId=setTimeout(()=>{
+        script.dataset.stikiState="failed";
+        finish(Error("SheetJS browser build did not initialize within 30 seconds. The app frame may be blocking the CDN script."));
+      },30000);
+
+      // Append only newly-created tags. An existing tag is already in flight.
+      if(!script.isConnected)document.head.appendChild(script);
+
+      // Covers a script that completed between the initial check and listeners.
+      if(window.XLSX&&typeof window.XLSX.read==="function")finish(null);
+    });
+
     XLSXLib=window.XLSX;
     return XLSXLib;
   }
