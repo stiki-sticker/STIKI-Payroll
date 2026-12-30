@@ -1,4 +1,3 @@
-
 /**
  * STIKI Payroll - Application Entry Point
  *
@@ -11,11 +10,6 @@
  *
  * Existing diagnostic frontend is preserved.
  * HTTP API requests require the Cloudflare bridge secret.
- *
- * Phase 4C:
- * Supports append-only Firebase identity verification evidence.
- * Firebase lookup is performed by the authorized Cloudflare Worker.
- * GAS records the verified result in Archive_Access_Log.
  */
 
 
@@ -122,6 +116,10 @@ function dispatchApiAction_(action, body) {
     return logoutUser_(body.sessionToken);
   }
 
+  if (action === "listAuditLogs") {
+    return handleAuditApiAction_(action, body);
+  }
+
   // Effective-dated biometric device-to-employee mappings.
   const biometricMappingActions = [
     "listBiometricMappings",
@@ -143,6 +141,38 @@ function dispatchApiAction_(action, body) {
 
   if (attendanceActions.includes(action)) {
     return handleAttendanceApiAction_(action, body);
+  }
+
+  // Append-only administrator decisions for imported attendance exceptions.
+  const attendanceImportExceptionActions = [
+    "listAttendanceImportExceptions",
+    "resolveAttendanceImportException"
+  ];
+
+  if (attendanceImportExceptionActions.includes(action)) {
+    return handleAttendanceImportExceptionsApiAction_(action, body);
+  }
+
+  // Business-level operating schedule settings.
+  const businessSettingsActions = [
+    "getBusinessOperatingSchedule",
+    "saveBusinessOperatingSchedule"
+  ];
+
+  if (businessSettingsActions.includes(action)) {
+    return handleBusinessSettingsApiAction_(action, body);
+  }
+
+  // Admin-managed holiday reference calendar.
+  const holidaySettingsActions = [
+    "listHolidays",
+    "saveHoliday",
+    "deactivateHoliday",
+    "seedPhilippineHolidayCalendar"
+  ];
+
+  if (holidaySettingsActions.includes(action)) {
+    return handleHolidaySettingsApiAction_(action, body);
   }
 
   // Shift definitions and employee assignments.
@@ -184,21 +214,21 @@ function dispatchApiAction_(action, body) {
     "getEmployeeFormOptions",
     "createEmployee",
     "getEmployeeForEdit",
-    "updateEmployee"
+    "updateEmployee",
+    "previewEmployeeRoster",
+    "commitEmployeeRoster"
   ];
 
   if (employeeActions.includes(action)) {
     return handleEmployeeApiAction_(action, body);
   }
 
-  // Phase 3A:
   // Read-only authorization for pending Firebase identity verification.
   if (action === "authorizeFirebaseIdentityVerification") {
     return handleAccountDeletionVerificationApiAction_(action, body);
   }
 
-  // Phase 4C:
-  // Append-only evidence recording for a verified Firebase identity lookup.
+  // Append-only audit evidence for a verified Phase 4C Firebase lookup.
   if (action === "recordFirebaseIdentityVerificationEvidence") {
     return handleFirebaseVerificationEvidenceApiAction_(action, body);
   }
