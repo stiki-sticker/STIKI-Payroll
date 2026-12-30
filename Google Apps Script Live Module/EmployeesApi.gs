@@ -264,6 +264,8 @@ function createEmployee_(actor, data) {
     };
   }
 
+  let auditLogged = true;
+  let auditWarning = "";
   try {
     writeAuditLog_(
       currentActor.userId,
@@ -274,7 +276,9 @@ function createEmployee_(actor, data) {
       { departmentId: employee.departmentId, positionId: employee.positionId, userId: account.userId }
     );
   } catch (auditError) {
-    console.error("Employee onboarding audit log failed: " + auditError.message);
+    auditLogged = false;
+    auditWarning = "Employee and linked account were created, but the audit log could not be confirmed: " + auditError.message;
+    console.error(auditWarning);
   }
 
   return {
@@ -285,7 +289,9 @@ function createEmployee_(actor, data) {
     status: APP_CONFIG.ACCOUNT_STATUS.ACTIVE,
     emailVerificationSent: account.emailVerificationSent === true,
     passwordSetupEmailSent: account.passwordSetupEmailSent === true,
-    brandedInvitationEmailSent: account.brandedInvitationEmailSent === true
+    brandedInvitationEmailSent: account.brandedInvitationEmailSent === true,
+    auditLogged: auditLogged,
+    auditWarning: auditWarning
   };
 }
 
