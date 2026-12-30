@@ -942,7 +942,7 @@ async function renderBusinessSettingsPage() {
     page.innerHTML = '<section class="content-card"><p class="auth-message error">'+escapeHtml(error.message || "Could not load Business Settings.")+'</p></section>';
     return;
   }
-  const current = result.current || null;
+  const current = (Array.isArray(result.history) && result.history.length ? result.history[0] : null) || result.current || null;
   const schedule = current && current.days ? current.days : defaults;
   const effectiveFrom = current && current.effectiveFrom ? current.effectiveFrom : localDate;
   const rows = days.map(([key,label]) => {
