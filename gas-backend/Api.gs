@@ -143,6 +143,16 @@ function dispatchApiAction_(action, body) {
     return handleAttendanceApiAction_(action, body);
   }
 
+  // Append-only administrator decisions for imported attendance exceptions.
+  const attendanceImportExceptionActions = [
+    "listAttendanceImportExceptions",
+    "resolveAttendanceImportException"
+  ];
+
+  if (attendanceImportExceptionActions.includes(action)) {
+    return handleAttendanceImportExceptionsApiAction_(action, body);
+  }
+
   // Business-level operating schedule settings.
   const businessSettingsActions = [
     "getBusinessOperatingSchedule",
