@@ -130,6 +130,7 @@ const menuItems = [
   { id:"attendance", label:"Attendance", icon:"◷", group:"PEOPLE", roles:["DEVELOPER","ADMIN","EMPLOYEE"] },
   { id:"shifts", label:"Shifts & scheduling", icon:"▤", group:"PEOPLE", roles:["DEVELOPER","ADMIN","EMPLOYEE"] },
   { id:"biometric-mapping", label:"Biometric Device Mapping", icon:"▦", group:"PEOPLE", roles:["DEVELOPER","ADMIN"] },
+  { id:"deli-import", label:"Deli Attendance Import", icon:"⇧", group:"PEOPLE", roles:["DEVELOPER","ADMIN"] },
   { id:"payroll", label:"Payroll", icon:"₱", group:"PAY & REPORTS", roles:["DEVELOPER","ADMIN"] },
   { id:"payslips", label:"My payslips", icon:"▧", group:"PAY & REPORTS", roles:["EMPLOYEE"] },
   { id:"reports", label:"Reports & analytics", icon:"▥", group:"PAY & REPORTS", roles:["DEVELOPER","ADMIN"] },
@@ -144,6 +145,7 @@ const pageCopy = {
   attendance:["Attendance","Review attendance records and working hours."],
   shifts:["Shifts & scheduling","View schedules and organize shift coverage."],
   "biometric-mapping":["Biometric Device Mapping","Link external biometric IDs to STIKI employee records."],
+  "deli-import":["Deli Attendance Import","Preview and validate Deli biometric attendance reports before import."],
   payroll:["Payroll","Manage payroll periods and pay processing."],
   payslips:["My payslips","View your personal pay statements."],
   reports:["Reports & analytics","Explore workforce and payroll summaries."],
@@ -524,6 +526,143 @@ async function renderBiometricMappingPage() {
   catch (error) { mappingMessage(error.message || "Could not load mapping data.", "error"); }
 }
 
+/* DELI ATTENDANCE IMPORT — BROWSER PARSE / READ-ONLY PREVIEW */
+async function renderDeliAttendanceImportPage() {
+  const page = $("page-content"), token = readSession().token;
+  page.innerHTML = [
+    '<style>',
+    '.deli-files{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}',
+    '.deli-file{border:1px dashed #cbd5e1;border-radius:10px;padding:13px;background:#fbfcfe}',
+    '.deli-file label{display:block;font-size:12px;font-weight:700;margin-bottom:8px}',
+    '.deli-file input{width:100%;font-size:12px}.deli-muted{font-size:12px;color:#64748b;line-height:1.55}',
+    '.deli-warning{padding:12px;border-radius:9px;background:#fff7e8;color:#854d0e;font-size:12px;line-height:1.5;margin:12px 0}',
+    '.deli-controls{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.deli-controls label{display:grid;gap:5px;font-size:12px;font-weight:700}',
+    '.deli-controls input{padding:9px;border:1px solid #cbd5e1;border-radius:8px}',
+    '.deli-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:15px 0}',
+    '.deli-metric{padding:12px;border:1px solid #e7ebf2;border-radius:9px;background:#f8fafc}',
+    '.deli-metric strong{display:block;font-size:22px;color:#172554}.deli-metric span{font-size:11px;color:#64748b}',
+    '.deli-table-wrap{overflow:auto;max-height:520px}.deli-table{width:100%;min-width:850px;border-collapse:collapse;font-size:12px}',
+    '.deli-table th,.deli-table td{padding:9px;border-bottom:1px solid #e7ebf2;text-align:left;vertical-align:top}',
+    '.deli-table th{position:sticky;top:0;background:#f8fafc}.deli-tag{font-size:10px;font-weight:700;color:#a34a12}',
+    '@media(max-width:760px){.deli-files{grid-template-columns:1fr}.deli-metrics{grid-template-columns:repeat(2,1fr)}}',
+    '</style>',
+    '<section class="content-card"><h2>Deli biometric attendance — import preview</h2>',
+    '<p class="deli-muted">Select the three Deli reports for the same reporting period. SheetJS reads the workbooks in your browser and STIKI checks biometric IDs against existing effective-dated mappings. Files are not uploaded.</p>',
+    '<div class="deli-warning"><strong>Preview only:</strong> this page does not create attendance events, daily attendance rows, payroll results, employee records, or biometric mappings.</div>',
+    '<div class="deli-files">',
+    '<div class="deli-file"><label for="deli-record">1. Employee Attendance Record</label><input id="deli-record" type="file" accept=".xls,.xlsx"></div>',
+    '<div class="deli-file"><label for="deli-abnormal">2. Abnormal Report</label><input id="deli-abnormal" type="file" accept=".xls,.xlsx"></div>',
+    '<div class="deli-file"><label for="deli-stat">3. Attendance Report</label><input id="deli-stat" type="file" accept=".xls,.xlsx"></div>',
+    '</div><div class="deli-controls"><label>Biometric device ID<input id="deli-device" value="DELI-01" maxlength="100"></label>',
+    '<button class="primary-button" id="deli-run" type="button">Parse and validate preview</button>',
+    '<button class="secondary-button" id="deli-clear" type="button">Clear</button></div>',
+    '<p id="deli-message" class="auth-message" role="status" hidden></p></section>',
+    '<section class="content-card" id="deli-results" hidden><h2>Validation summary</h2><p id="deli-period" class="deli-muted"></p>',
+    '<div class="deli-metrics"><div class="deli-metric"><strong id="deli-days">0</strong><span>Employee-days</span></div>',
+    '<div class="deli-metric"><strong id="deli-pairs">0</strong><span>Punch pairs</span></div>',
+    '<div class="deli-metric"><strong id="deli-matched">0</strong><span>Mapped days</span></div>',
+    '<div class="deli-metric"><strong id="deli-issues">0</strong><span>Review items</span></div></div>',
+    '<p id="deli-source-summary" class="deli-muted"></p><div class="deli-table-wrap"><table class="deli-table">',
+    '<thead><tr><th>Biometric ID</th><th>Date</th><th>STIKI employee</th><th>Punch pairs</th><th>Abnormal note</th><th>Validation</th></tr></thead>',
+    '<tbody id="deli-body"></tbody></table></div><p class="deli-muted">Deli statistic totals are reconciliation references only; they are not STIKI payroll calculations.</p></section>'
+  ].join("");
+  const $id = id => document.getElementById(id);
+  const message = (text,type) => { $id("deli-message").textContent=text; $id("deli-message").className="auth-message"+(type?" "+type:""); $id("deli-message").hidden=false; };
+  $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-message").hidden=true;});
+  const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
+  function periodOf(wb) {
+    for(const sn of wb.SheetNames){const a=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""});for(const r of a.slice(0,8))for(const v of r){const m=text(v).match(/(\d{4}-\d{2}-\d{2})\s*[~\-]\s*(\d{4}-\d{2}-\d{2})/);if(m)return {start:m[1],end:m[2]};}}
+    return null;
+  }
+  function datesOf(p) {
+    const a=new Date(p.start+"T00:00:00Z"),b=new Date(p.end+"T00:00:00Z"),out=[];
+    if(!Number.isFinite(a.getTime())||!Number.isFinite(b.getTime())||b<a)throw Error("Invalid reporting period.");
+    for(let d=new Date(a);d<=b&&out.length<63;d.setUTCDate(d.getUTCDate()+1))out.push(d.toISOString().slice(0,10));
+    if(!out.length||out.length>62)throw Error("Reporting period is outside the supported range.");
+    return out;
+  }
+  function punch(value) {
+    const lines=text(value).split(/\n+/).map(s=>s.trim()).filter(Boolean),times=[];
+    lines.forEach(s=>{const m=s.match(/(?:^|\s)([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\.\d+)?(?:$|\s)/);if(m)times.push((m[1].length===1?"0"+m[1]:m[1])+":"+m[2]+(m[3]?":"+m[3]:""));});
+    const pairs=[];for(let j=0;j+1<times.length;j+=2)pairs.push({in:times[j],out:times[j+1]});
+    return {pairs,incomplete:times.length%2===1,unreadable:lines.length>0&&times.length===0};
+  }
+  function parseRecord(wb,p) {
+    const sn=wb.SheetNames.find(n=>/employee attendance record/i.test(n));if(!sn)throw Error("Employee Attendance Record sheet not found.");
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),dates=datesOf(p),out=[];
+    for(let i=0;i<rows.length;){
+      const r=rows[i]||[],ix=r.findIndex(v=>/^user id\s*:?$/i.test(text(v)));if(ix<0){i++;continue;}
+      const id=text(r[ix+1]),ni=r.findIndex(v=>/^name\s*:?$/i.test(text(v))),name=ni<0?"":text(r[ni+1]),hdr=rows[i+1]||[];
+      const cols=[];let cursor=0;
+      for(let c=0;c<hdr.length;c++){const n=Number(hdr[c]);if(Number.isInteger(n)&&n>=1&&n<=31){while(cursor<dates.length&&Number(dates[cursor].slice(8,10))!==n)cursor++;if(cursor<dates.length){cols.push({c,date:dates[cursor]});cursor++;}}}
+      if(cols.length!==dates.length)throw Error("Could not align date columns for biometric ID "+id+".");
+      let end=i+2;while(end<rows.length&&!(rows[end]||[]).some(v=>/^user id\s*:?$/i.test(text(v))))end++;
+      cols.forEach(col=>{const pairs=[];let incomplete=false,unreadable=false;for(let rr=i+2;rr<end;rr++){const x=punch((rows[rr]||[])[col.c]);pairs.push(...x.pairs);incomplete=incomplete||x.incomplete;unreadable=unreadable||x.unreadable;}
+        if(pairs.length||incomplete||unreadable)out.push({id,name,date:col.date,pairs,incomplete,unreadable});});
+      i=end;
+    }
+    if(!out.length)throw Error("No punch records found in Employee Attendance Record.");
+    return out;
+  }
+  function parseAbnormal(wb) {
+    const sn=wb.SheetNames.find(n=>/abnormal report/i.test(n));if(!sn)throw Error("Abnormal Report sheet not found.");
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
+    for(let i=4;i<rows.length;i++){const r=rows[i]||[],id=text(r[0]);let d=r[3];if(!id||!d)continue;
+      const date=d instanceof Date?d.toISOString().slice(0,10):text(d).slice(0,10);
+      out.push({id,date,late:text(r[8]),early:text(r[9]),remark:text(r[11])});}
+    return out;
+  }
+  function parseStats(wb) {
+    const sn=wb.SheetNames.find(n=>/attendance statistic table/i.test(n));if(!sn)throw Error("Attendance Statistic Table missing from Attendance Report.");
+    const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
+    for(let i=4;i<rows.length;i++){const r=rows[i]||[];if(text(r[0]))out.push({id:text(r[0]),name:text(r[1]),actual:r[4],late:r[6],early:r[8],otNormal:r[9],otHoliday:r[10],absence:r[13]});}
+    return out;
+  }
+  function esc(v){return escapeHtml(v===null||v===undefined?"":v);}
+  $id("deli-run").addEventListener("click",async()=>{
+    const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";$id("deli-results").hidden=true;
+    try{
+      const fs=["deli-record","deli-abnormal","deli-stat"].map(id=>$id(id).files[0]);
+      if(fs.some(f=>!f))throw Error("Choose all three Deli reports.");
+      fs.forEach(f=>{if(f.size>15*1024*1024)throw Error(f.name+" exceeds 15 MB.");if(!/\.(xls|xlsx)$/i.test(f.name))throw Error(f.name+" is not an XLS/XLSX workbook.");});
+      const device=text($id("deli-device").value);if(!device)throw Error("Enter the mapped biometric device ID.");
+      message("Loading SheetJS and reading workbooks…","");
+      const XLSX=await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
+      const books=await Promise.all(fs.map(async f=>XLSX.read(await f.arrayBuffer(),{type:"array",cellDates:true})));
+      const p=books.map(periodOf),period=p.find(Boolean);if(!period)throw Error("Reporting period not found.");
+      if(p.some(x=>!x||x.start!==period.start||x.end!==period.end))throw Error("The three reports must cover the same reporting period.");
+      const records=parseRecord(books[0],period),abnormal=parseAbnormal(books[1]),stats=parseStats(books[2]);
+      message("Checking effective-dated STIKI biometric mappings…","");
+      const result=await callPayrollApi("listBiometricMappings",{sessionToken:token}),mappings=Array.isArray(result.mappings)?result.mappings:[];
+      const abMap=new Map();abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!abMap.has(k))abMap.set(k,[]);abMap.get(k).push(a);});
+      const rows=records.map(r=>{
+        const m=mappings.filter(x=>String(x.deviceId).trim().toUpperCase()===device.toUpperCase()&&String(x.biometricUserId).trim().toUpperCase()===r.id.toUpperCase()&&String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"")<=r.date&&(!x.effectiveTo||String(x.effectiveTo)>=r.date));
+        const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];
+        if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
+        if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable punch cell");
+        if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
+        return {...r,mapped,ab,issues};
+      });
+      const dayCount=new Set(rows.map(r=>r.id+"|"+r.date)).size,pairCount=rows.reduce((n,r)=>n+r.pairs.length,0);
+      const mappedCount=new Set(rows.filter(r=>r.mapped).map(r=>r.id+"|"+r.date)).size,issueCount=rows.reduce((n,r)=>n+r.issues.length,0);
+      $id("deli-period").textContent=period.start+" to "+period.end;
+      $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
+      $id("deli-source-summary").textContent=records.length+" populated employee-day rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+mappings.length+" mappings checked. Monthly totals are reconciliation-only.";
+      $id("deli-body").innerHTML=rows.slice(0,1500).map(r=>{
+        const who=r.mapped?r.mapped.employeeId+" — "+(r.mapped.employeeName||"Mapped employee"):"UNMATCHED";
+        const pairs=r.pairs.map(x=>x.in+" → "+x.out).join("; ")||"No complete pair";
+        const notes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ")||"—";
+        return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td></tr>";
+      }).join("");
+      if(rows.length>1500)$id("deli-source-summary").textContent+=" Table limited to first 1,500 rows.";
+      $id("deli-results").hidden=false;message("Preview completed. No attendance or payroll data was written.","success");
+      console.info("STIKI Deli preview", {period,records:records.length,abnormal:abnormal.length,statistics:stats.length,mappings:mappings.length,issueCount});
+    }catch(e){console.error(e);message(e.message||"Deli preview failed.","error");}
+    finally{btn.disabled=false;btn.textContent="Parse and validate preview";}
+  });
+}
+
+
 /* AUDIT LOGS */
 async function renderAuditPage() {
   const token = readSession().token;
@@ -613,6 +752,8 @@ function renderPage(page) {
   } else if (page === "biometric-mapping") {
     renderBiometricMappingPage().catch(error => $("page-content").innerHTML =
       `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Biometric Device Mapping.")}</p></section>`);
+  } else if (page === "deli-import") {
+    renderDeliAttendanceImportPage().catch(error => $("page-content").innerHTML = `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Deli Attendance Import.")}</p></section>`);
   } else if (page === "audit") {
     renderAuditPage().catch(error => $("page-content").innerHTML =
       `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Audit Logs.")}</p></section>`);
