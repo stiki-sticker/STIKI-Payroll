@@ -124,3 +124,42 @@ function handleAuditApiAction_(action, body) {
     truncated: total > logs.length
   };
 }
+
+
+/**
+ * Appends audit evidence when the caller already holds ScriptLock.
+ * Never call writeAuditLog_ from inside a locked transaction.
+ */
+function appendAuditLogLocked_(actorUserId, actorRole, action, entityType, entityId, details) {
+  const sheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, [
+    "Log_ID", "Timestamp", "Actor_User_ID", "Actor_Role",
+    "Action", "Entity_Type", "Entity_ID", "Details"
+  ]);
+  const row = new Array(sheet.getLastColumn()).fill("");
+  row[map.Log_ID] = Utilities.getUuid();
+  row[map.Timestamp] = new Date();
+  row[map.Actor_User_ID] = actorUserId || "SYSTEM";
+  row[map.Actor_Role] = actorRole || "SYSTEM";
+  row[map.Action] = action || "UNKNOWN_ACTION";
+  row[map.Entity_Type] = entityType || "";
+  row[map.Entity_ID] = entityId || "";
+  row[map.Details] = typeof details === "string" ? details : JSON.stringify(details || {});
+  sheet.appendRow(row);
+  return { ok: true };
+}
+
+/** Caller must hold ScriptLock. */
+function auditLogEntryExistsLocked_(action, entityType, entityId) {
+  const sheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, ["Action", "Entity_Type", "Entity_ID"]);
+  if (sheet.getLastRow() < 2) return false;
+  const rows = sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues();
+  return rows.some(row =>
+    String(row[map.Action] || "") === action &&
+    String(row[map.Entity_Type] || "") === entityType &&
+    String(row[map.Entity_ID] || "") === String(entityId)
+  );
+}
