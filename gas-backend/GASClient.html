@@ -572,7 +572,7 @@ async function renderDeliAttendanceImportPage() {
   let XLSXLib = null;
   const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
   function periodOf(wb) {
-    for(const sn of wb.SheetNames){const a=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""});for(const r of a.slice(0,8))for(const v of r){const m=text(v).match(/(\d{4}-\d{2}-\d{2})\s*[~\-]\s*(\d{4}-\d{2}-\d{2})/);if(m)return {start:m[1],end:m[2]};}}
+    for(const sn of wb.SheetNames){const a=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""});for(const r of a.slice(0,8))for(const v of r){const m=text(v).match(/(\d{4}-\d{2}-\d{2})\s*[~\-]\s*(\d{4}-\d{2}-\d{2})/);if(m)return {start:m[1],end:m[2]};}}
     return null;
   }
   function datesOf(p) {
@@ -590,7 +590,7 @@ async function renderDeliAttendanceImportPage() {
   }
   function parseRecord(wb,p) {
     const sn=wb.SheetNames.find(n=>/employee attendance record/i.test(n));if(!sn)throw Error("Employee Attendance Record sheet not found.");
-    const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),dates=datesOf(p),out=[];
+    const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),dates=datesOf(p),out=[];
     for(let i=0;i<rows.length;){
       const r=rows[i]||[],ix=r.findIndex(v=>/^user id\s*:?$/i.test(text(v)));if(ix<0){i++;continue;}
       const id=text(r[ix+1]),ni=r.findIndex(v=>/^name\s*:?$/i.test(text(v))),name=ni<0?"":text(r[ni+1]),hdr=rows[i+1]||[];
@@ -607,7 +607,7 @@ async function renderDeliAttendanceImportPage() {
   }
   function parseAbnormal(wb) {
     const sn=wb.SheetNames.find(n=>/abnormal report/i.test(n));if(!sn)throw Error("Abnormal Report sheet not found.");
-    const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
+    const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
     for(let i=4;i<rows.length;i++){const r=rows[i]||[],id=text(r[0]);let d=r[3];if(!id||!d)continue;
       const date=d instanceof Date?d.toISOString().slice(0,10):text(d).slice(0,10);
       out.push({id,date,late:text(r[8]),early:text(r[9]),remark:text(r[11])});}
@@ -615,7 +615,7 @@ async function renderDeliAttendanceImportPage() {
   }
   function parseStats(wb) {
     const sn=wb.SheetNames.find(n=>/attendance statistic table/i.test(n));if(!sn)throw Error("Attendance Statistic Table missing from Attendance Report.");
-    const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
+    const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
     for(let i=4;i<rows.length;i++){const r=rows[i]||[];if(text(r[0]))out.push({id:text(r[0]),name:text(r[1]),actual:r[4],late:r[6],early:r[8],otNormal:r[9],otHoliday:r[10],absence:r[13]});}
     return out;
   }
@@ -637,7 +637,7 @@ async function renderDeliAttendanceImportPage() {
       const result=await callPayrollApi("listBiometricMappings",{sessionToken:token}),mappings=Array.isArray(result.mappings)?result.mappings:[];
       const abMap=new Map();abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!abMap.has(k))abMap.set(k,[]);abMap.get(k).push(a);});
       const existingKeys=new Set(records.map(r=>r.id+"|"+r.date));
-      abnormalities.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false});existingKeys.add(k);}});
+      abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false});existingKeys.add(k);}});
       const rows=records.map(r=>{
         const m=mappings.filter(x=>String(x.deviceId).trim().toUpperCase()===device.toUpperCase()&&String(x.biometricUserId).trim().toUpperCase()===r.id.toUpperCase()&&String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"")<=r.date&&(!x.effectiveTo||String(x.effectiveTo)>=r.date));
         const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];
