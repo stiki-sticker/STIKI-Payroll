@@ -569,6 +569,7 @@ async function renderDeliAttendanceImportPage() {
   const $id = id => document.getElementById(id);
   const message = (text,type) => { $id("deli-message").textContent=text; $id("deli-message").className="auth-message"+(type?" "+type:""); $id("deli-message").hidden=false; };
   $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-message").hidden=true;});
+  let XLSXLib = null;
   const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
   function periodOf(wb) {
     for(const sn of wb.SheetNames){const a=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""});for(const r of a.slice(0,8))for(const v of r){const m=text(v).match(/(\d{4}-\d{2}-\d{2})\s*[~\-]\s*(\d{4}-\d{2}-\d{2})/);if(m)return {start:m[1],end:m[2]};}}
@@ -627,14 +628,16 @@ async function renderDeliAttendanceImportPage() {
       fs.forEach(f=>{if(f.size>15*1024*1024)throw Error(f.name+" exceeds 15 MB.");if(!/\.(xls|xlsx)$/i.test(f.name))throw Error(f.name+" is not an XLS/XLSX workbook.");});
       const device=text($id("deli-device").value);if(!device)throw Error("Enter the mapped biometric device ID.");
       message("Loading SheetJS and reading workbooks…","");
-      const XLSX=await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
-      const books=await Promise.all(fs.map(async f=>XLSX.read(await f.arrayBuffer(),{type:"array",cellDates:true})));
+      XLSXLib=await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
+      const books=await Promise.all(fs.map(async f=>XLSXLib.read(await f.arrayBuffer(),{type:"array",cellDates:true})));
       const p=books.map(periodOf),period=p.find(Boolean);if(!period)throw Error("Reporting period not found.");
       if(p.some(x=>!x||x.start!==period.start||x.end!==period.end))throw Error("The three reports must cover the same reporting period.");
       const records=parseRecord(books[0],period),abnormal=parseAbnormal(books[1]),stats=parseStats(books[2]);
       message("Checking effective-dated STIKI biometric mappings…","");
       const result=await callPayrollApi("listBiometricMappings",{sessionToken:token}),mappings=Array.isArray(result.mappings)?result.mappings:[];
       const abMap=new Map();abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!abMap.has(k))abMap.set(k,[]);abMap.get(k).push(a);});
+      const existingKeys=new Set(records.map(r=>r.id+"|"+r.date));
+      abnormalities.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false});existingKeys.add(k);}});
       const rows=records.map(r=>{
         const m=mappings.filter(x=>String(x.deviceId).trim().toUpperCase()===device.toUpperCase()&&String(x.biometricUserId).trim().toUpperCase()===r.id.toUpperCase()&&String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"")<=r.date&&(!x.effectiveTo||String(x.effectiveTo)>=r.date));
         const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];
