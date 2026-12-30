@@ -1027,6 +1027,10 @@ async function renderBusinessSettingsPage() {
   }).join("");
   const history = Array.isArray(result.history) ? result.history : [];
   page.innerHTML = `
+    <section class="content-card business-settings-tabs"><div class="business-settings-tab-row">
+      <button type="button" class="secondary-button active" data-business-tab="schedule">Operating Schedule</button>
+      <button type="button" class="secondary-button" data-business-tab="holidays">Holiday Settings</button>
+    </div></section>
     <section class="content-card">
       <div class="section-heading"><div><h2>Business operating schedule</h2>
         <p>Set the days and hours the business normally operates. These are business-level reference hours, not individual employee shifts.</p></div></div>
@@ -1045,6 +1049,9 @@ async function renderBusinessSettingsPage() {
     <section class="content-card"><h2>Schedule history</h2><p class="muted-copy">Previously saved effective-dated business schedules.</p>
       <div class="business-schedule-history">${history.length ? history.map(item=>'<div class="business-history-row"><strong>Effective '+escapeHtml(item.effectiveFrom)+'</strong><span>'+escapeHtml(item.summary || "")+'</span></div>').join("") : '<p class="muted-copy">No saved schedule versions yet.</p>'}</div>
     </section>`;
+  page.querySelectorAll("[data-business-tab]").forEach(button => button.addEventListener("click", () => {
+    if (button.dataset.businessTab === "holidays") renderHolidaySettingsPage();
+  }));
   const form = $("business-operating-schedule-form");
   form.querySelectorAll('input[type="checkbox"]').forEach(input => input.addEventListener("change", () => {
     const row = input.closest(".business-day-row");
@@ -1075,6 +1082,71 @@ async function renderBusinessSettingsPage() {
       note.textContent=error.message || "The schedule could not be saved.";note.className="auth-message error";note.hidden=false;
     } finally { button.disabled=false;button.textContent="Save operating schedule"; }
   });
+}
+
+
+/* HOLIDAY SETTINGS */
+async function renderHolidaySettingsPage() {
+  const token = readSession().token, page = $("page-content");
+  page.innerHTML = `
+    <section class="content-card"><div class="business-settings-tab-row">
+      <button type="button" class="secondary-button" data-business-tab="schedule">Operating Schedule</button>
+      <button type="button" class="secondary-button active" data-business-tab="holidays">Holiday Settings</button>
+    </div></section>
+    <section class="content-card">
+      <div class="section-heading"><div><h2>Holiday calendar</h2>
+        <p>Manage Philippine holidays used as attendance and payroll reference data. Holiday classification does not determine business closure or employee attendance.</p></div>
+        <button type="button" class="secondary-button" id="seed-holiday-calendar">Load supplied 2026–2027 calendar</button>
+      </div>
+      <form id="holiday-form" class="holiday-form">
+        <label for="holiday-date">Holiday date</label><input id="holiday-date" name="holidayDate" type="date" required>
+        <label for="holiday-name">Holiday name</label><input id="holiday-name" name="holidayName" maxlength="120" required>
+        <label for="holiday-type">Classification</label><select id="holiday-type" name="holidayType"><option value="REGULAR">Regular</option><option value="SPECIAL">Special</option></select>
+        <label for="holiday-region">Region</label><input id="holiday-region" name="region" value="PH" maxlength="40" required>
+        <div class="settings-actions"><button class="primary-button" type="submit" id="save-holiday">Save holiday</button><button class="secondary-button" type="button" id="clear-holiday-form">Clear</button></div>
+        <p id="holiday-message" class="auth-message" role="status" hidden></p>
+      </form>
+    </section>
+    <section class="content-card"><div class="section-heading"><div><h2>Saved holidays</h2><p class="muted-copy">Edit a record by selecting it. Inactive records remain in history.</p></div><button type="button" class="secondary-button" id="refresh-holidays">Refresh</button></div><div id="holiday-list">Loading holidays…</div></section>`;
+  page.querySelector('[data-business-tab="schedule"]').addEventListener("click", () => renderBusinessSettingsPage());
+  const form = $("holiday-form"), note = $("holiday-message"), list = $("holiday-list");
+  function message(text, type) { note.textContent=text;note.className="auth-message "+type;note.hidden=false; }
+  function clearForm() { form.reset();$("holiday-region").value="PH";$("holiday-type").value="REGULAR"; }
+  async function load() {
+    list.textContent="Loading holidays…";
+    try {
+      const result=await callPayrollApi("listHolidays",{sessionToken:token});
+      const holidays=Array.isArray(result.holidays)?result.holidays:[];
+      list.innerHTML=holidays.length ? '<div class="holiday-table-wrap"><table class="holiday-table"><thead><tr><th>Date</th><th>Holiday</th><th>Type</th><th>Region</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+holidays.map(h=>'<tr><td>'+escapeHtml(h.holidayDate)+'</td><td>'+escapeHtml(h.holidayName)+'</td><td>'+escapeHtml(h.holidayType)+'</td><td>'+escapeHtml(h.region||"PH")+'</td><td>'+escapeHtml(h.status)+'</td><td><button type="button" class="secondary-button" data-edit-holiday="'+escapeHtml(h.holidayId)+'">Edit</button> '+(h.status==="ACTIVE" ? '<button type="button" class="secondary-button" data-deactivate-holiday="'+escapeHtml(h.holidayId)+'">Deactivate</button>':'')+'</td></tr>').join("")+'</tbody></table></div>' : '<p class="muted-copy">No holiday records yet. Load the supplied calendar to begin.</p>';
+      list.querySelectorAll("[data-edit-holiday]").forEach(button=>button.addEventListener("click",()=>{
+        const h=holidays.find(item=>item.holidayId===button.dataset.editHoliday);if(!h)return;
+        $("holiday-date").value=h.holidayDate;$("holiday-name").value=h.holidayName;$("holiday-type").value=h.holidayType;$("holiday-region").value=h.region||"PH";
+        form.dataset.holidayId=h.holidayId; $("save-holiday").textContent="Update holiday"; form.scrollIntoView({behavior:"smooth",block:"start"});
+      }));
+      list.querySelectorAll("[data-deactivate-holiday]").forEach(button=>button.addEventListener("click",async()=>{
+        if(!confirm("Deactivate this holiday record? It will remain in history."))return;
+        try{await callPayrollApi("deactivateHoliday",{sessionToken:token,holidayId:button.dataset.deactivateHoliday});await load();}
+        catch(error){message(error.message||"Could not deactivate holiday.","error");}
+      }));
+    } catch(error) { list.innerHTML='<p class="auth-message error">'+escapeHtml(error.message||"Could not load holidays.")+'</p>'; }
+  }
+  $("clear-holiday-form").addEventListener("click",()=>{clearForm();delete form.dataset.holidayId;$("save-holiday").textContent="Save holiday";note.hidden=true;});
+  $("refresh-holidays").addEventListener("click",load);
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();const payload={sessionToken:token,holidayId:form.dataset.holidayId||"",holidayDate:$("holiday-date").value,holidayName:$("holiday-name").value.trim(),holidayType:$("holiday-type").value,region:$("holiday-region").value.trim()};
+    const button=$("save-holiday");button.disabled=true;
+    try{await callPayrollApi("saveHoliday",payload);message("Holiday saved.","success");clearForm();delete form.dataset.holidayId;button.textContent="Save holiday";await load();}
+    catch(error){message(error.message||"Could not save holiday.","error");}
+    finally{button.disabled=false;}
+  });
+  $("seed-holiday-calendar").addEventListener("click",async()=>{
+    if(!confirm("Load the supplied Philippine holiday calendar for 2026–2027? Existing records will not be overwritten."))return;
+    const button=$("seed-holiday-calendar");button.disabled=true;
+    try{const result=await callPayrollApi("seedPhilippineHolidayCalendar",{sessionToken:token});message("Calendar loaded. "+result.inserted+" added; "+result.existing+" already existed.","success");await load();}
+    catch(error){message(error.message||"Could not load calendar.","error");}
+    finally{button.disabled=false;}
+  });
+  await load();
 }
 
 /* PAGE RENDERING */
