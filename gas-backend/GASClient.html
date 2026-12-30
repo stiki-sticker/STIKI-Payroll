@@ -693,7 +693,7 @@ async function renderDeliAttendanceImportPage() {
 
     // A previous attempt may have left behind a loaded/failed tag without
     // initializing the global. Reusing its already-fired events would hang.
-    if(script&&(script.dataset.stikiState==="loaded"||script.dataset.stikiState==="failed")){
+    if(script&&(!script.dataset.stikiState||script.dataset.stikiState==="loaded"||script.dataset.stikiState==="failed")){
       script.remove();
       script=null;
     }
