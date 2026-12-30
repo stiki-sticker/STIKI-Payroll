@@ -29,9 +29,17 @@ function handleAttendanceApiAction_(action, body) {
 
   if (action === "listAttendanceEvents") {
     if (role === APP_CONFIG.ROLES.EMPLOYEE) {
-      return listAttendanceEvents_(user.employeeId, body);
+      const employeeId = normalizeEmployeeId_(user.employeeId);
+
+      if (!employeeId) {
+        throw new Error("Your account is not linked to an employee record.");
+      }
+
+      return listAttendanceEvents_(employeeId, body);
     }
+
     requireAdminOrDeveloper_(user);
+
     const employeeId = normalizeEmployeeId_(body.employeeId);
     return listAttendanceEvents_(employeeId, body);
   }
