@@ -153,6 +153,7 @@ const menuItems = [
   { id:"accounts", label:"User accounts", icon:"♧", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
   { id:"audit", label:"Audit logs", icon:"☷", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
   { id:"settings", label:"System settings", icon:"⚙", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
+  { id:"business-settings", label:"Business Settings", icon:"▣", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
   { id:"profile", label:"My profile", icon:"◎", group:"PERSONAL", roles:["DEVELOPER","ADMIN","EMPLOYEE"] }
 ];
 const pageCopy = {
@@ -168,6 +169,7 @@ const pageCopy = {
   accounts:["User accounts","Manage access and account status."],
   audit:["Audit logs","Review recorded system activity."],
   settings:["System settings","Configure STIKI Payroll workspace settings."],
+  "business-settings":["Business Settings","Configure business operating days and hours used as attendance review references."],
   profile:["My profile","View your personal account information."]
 };
 let activeUser = null;
@@ -912,6 +914,97 @@ async function renderAuditPage() {
   await loadAudit();
 }
 
+
+/* BUSINESS SETTINGS */
+async function renderBusinessSettingsPage() {
+  const token = readSession().token;
+  const page = $("page-content");
+  page.innerHTML = '<section class="content-card"><p>Loading business operating schedule…</p></section>';
+  const days = [
+    ["monday","Monday"],["tuesday","Tuesday"],["wednesday","Wednesday"],
+    ["thursday","Thursday"],["friday","Friday"],["saturday","Saturday"],["sunday","Sunday"]
+  ];
+  const defaults = {
+    monday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    tuesday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    wednesday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    thursday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    friday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    saturday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    sunday:{open:false,openTime:"08:00",closeTime:"17:00"}
+  };
+  const today = new Date();
+  const localDate = new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  let result;
+  try {
+    result = await callPayrollApi("getBusinessOperatingSchedule", {sessionToken:token});
+  } catch(error) {
+    page.innerHTML = '<section class="content-card"><p class="auth-message error">'+escapeHtml(error.message || "Could not load Business Settings.")+'</p></section>';
+    return;
+  }
+  const current = result.current || null;
+  const schedule = current && current.days ? current.days : defaults;
+  const effectiveFrom = current && current.effectiveFrom ? current.effectiveFrom : localDate;
+  const rows = days.map(([key,label]) => {
+    const item = schedule[key] || defaults[key];
+    return '<div class="business-day-row" data-day="'+key+'">'+
+      '<label class="business-day-toggle"><input type="checkbox" name="'+key+'Open" '+(item.open?'checked':'')+'> <strong>'+label+'</strong></label>'+
+      '<label>Opens <input type="time" name="'+key+'OpenTime" value="'+escapeHtml(item.openTime || "08:00")+'" '+(!item.open?'disabled':'')+'></label>'+
+      '<label>Closes <input type="time" name="'+key+'CloseTime" value="'+escapeHtml(item.closeTime || "17:00")+'" '+(!item.open?'disabled':'')+'></label>'+
+      '<span class="business-day-status">'+(item.open?'Open':'Closed')+'</span></div>';
+  }).join("");
+  const history = Array.isArray(result.history) ? result.history : [];
+  page.innerHTML = `
+    <section class="content-card">
+      <div class="section-heading"><div><h2>Business operating schedule</h2>
+        <p>Set the days and hours the business normally operates. These are business-level reference hours, not individual employee shifts.</p></div></div>
+      <div class="settings-note"><strong>Attendance interpretation only</strong><p>These settings help the importer distinguish business-closed days from days requiring attendance review. They do not automatically determine employee lateness, absence, undertime, overtime, paid breaks, or payroll.</p></div>
+      <form id="business-operating-schedule-form">
+        <div class="business-schedule-meta">
+          <div><label for="business-effective-from">Effective from</label><input id="business-effective-from" name="effectiveFrom" type="date" value="${escapeHtml(effectiveFrom)}" required></div>
+          <div><label>Time zone</label><input type="text" value="Asia/Manila" readonly></div>
+        </div>
+        <div class="business-days-list">${rows}</div>
+        <div class="settings-actions"><button class="primary-button" id="save-business-schedule" type="submit">Save operating schedule</button>
+          <span class="form-help">Saving a new effective date preserves earlier schedule versions.</span></div>
+        <p id="business-settings-message" class="auth-message" role="status" hidden></p>
+      </form>
+    </section>
+    <section class="content-card"><h2>Schedule history</h2><p class="muted-copy">Previously saved effective-dated business schedules.</p>
+      <div class="business-schedule-history">${history.length ? history.map(item=>'<div class="business-history-row"><strong>Effective '+escapeHtml(item.effectiveFrom)+'</strong><span>'+escapeHtml(item.summary || "")+'</span></div>').join("") : '<p class="muted-copy">No saved schedule versions yet.</p>'}</div>
+    </section>`;
+  const form = $("business-operating-schedule-form");
+  form.querySelectorAll('input[type="checkbox"]').forEach(input => input.addEventListener("change", () => {
+    const row = input.closest(".business-day-row");
+    row.querySelectorAll('input[type="time"]').forEach(field => field.disabled = !input.checked);
+    row.querySelector(".business-day-status").textContent = input.checked ? "Open" : "Closed";
+  }));
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = $("save-business-schedule"), note = $("business-settings-message");
+    const payload = {sessionToken:token,effectiveFrom:form.elements.effectiveFrom.value,days:{}};
+    days.forEach(([key]) => {
+      payload.days[key] = {
+        open:form.elements[key+"Open"].checked,
+        openTime:form.elements[key+"OpenTime"].value,
+        closeTime:form.elements[key+"CloseTime"].value
+      };
+    });
+    if (!payload.effectiveFrom) { note.textContent="Choose an effective date.";note.className="auth-message error";note.hidden=false;return; }
+    if (!confirm("Save these business operating hours? The change will affect attendance previews for dates on or after the effective date.")) return;
+    button.disabled=true;button.textContent="Saving…";note.hidden=true;
+    try {
+      await callPayrollApi("saveBusinessOperatingSchedule",payload);
+      note.textContent="Business operating schedule saved.";note.className="auth-message success";note.hidden=false;
+      const refreshed = await callPayrollApi("getBusinessOperatingSchedule",{sessionToken:token});
+      const historyBox = page.querySelector(".business-schedule-history");
+      if (historyBox) historyBox.innerHTML = (refreshed.history || []).map(item=>'<div class="business-history-row"><strong>Effective '+escapeHtml(item.effectiveFrom)+'</strong><span>'+escapeHtml(item.summary || "")+'</span></div>').join("") || '<p class="muted-copy">No saved schedule versions yet.</p>';
+    } catch(error) {
+      note.textContent=error.message || "The schedule could not be saved.";note.className="auth-message error";note.hidden=false;
+    } finally { button.disabled=false;button.textContent="Save operating schedule"; }
+  });
+}
+
 /* PAGE RENDERING */
 function renderPage(page) {
   const allowed = menuItems.find(item => item.id === page && item.roles.includes(roleOf(activeUser)));
@@ -960,6 +1053,9 @@ function renderPage(page) {
       `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Biometric Device Mapping.")}</p></section>`);
   } else if (page === "deli-import") {
     renderDeliAttendanceImportPage().catch(error => $("page-content").innerHTML = `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Deli Attendance Import.")}</p></section>`);
+  } else if (page === "business-settings") {
+    renderBusinessSettingsPage().catch(error => $("page-content").innerHTML =
+      '<section class="content-card"><p class="auth-message error">'+escapeHtml(error.message || "Unable to open Business Settings.")+'</p></section>');
   } else if (page === "audit") {
     renderAuditPage().catch(error => $("page-content").innerHTML =
       `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Audit Logs.")}</p></section>`);
