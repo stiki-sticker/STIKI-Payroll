@@ -625,7 +625,14 @@ async function renderDeliAttendanceImportPage() {
   let XLSXLib = null;
   const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
   function periodOf(wb) {
-    for(const sn of wb.SheetNames){const a=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""});for(const r of a.slice(0,8))for(const v of r){const m=text(v).match(/(\d{4}-\d{2}-\d{2})\s*[~\-]\s*(\d{4}-\d{2}-\d{2})/);if(m)return {start:m[1],end:m[2]};}}
+    // Reporting period is in header rows; avoid converting entire worksheets.
+    for(const sn of wb.SheetNames){
+      const a=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:"",range:"A1:AZ8"});
+      for(const row of a) for(const v of row){
+        const m=text(v).match(/(\\d{4}-\\d{2}-\\d{2})\\s*[~\\-]\\s*(\\d{4}-\\d{2}-\\d{2})/);
+        if(m)return {start:m[1],end:m[2]};
+      }
+    }
     return null;
   }
   function datesOf(p) {
@@ -673,32 +680,68 @@ async function renderDeliAttendanceImportPage() {
     return out;
   }
   function esc(v){return escapeHtml(v===null||v===undefined?"":v);}
+  const yieldToBrowser=()=>new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+  async function loadSheetJs(){
+    if(XLSXLib)return XLSXLib;
+    let timer;
+    try{
+      const pending=import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
+      const timeout=new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error("SheetJS failed to load within 30 seconds. Check the CDN/network connection and retry.")),30000);});
+      XLSXLib=await Promise.race([pending,timeout]);
+      return XLSXLib;
+    }finally{if(timer)clearTimeout(timer);}
+  }
   $id("deli-run").addEventListener("click",async()=>{
     const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";$id("deli-results").hidden=true;
     progressStartedAt=Date.now();if(progressTimer)clearInterval(progressTimer);progressTimer=setInterval(()=>{const elapsed=Math.max(0,Math.floor((Date.now()-progressStartedAt)/1000));$id("deli-progress-elapsed").textContent="Elapsed "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0");},1000);
     updateProgress(3,"Checking selected files","Validating the three report files and device ID",0);
+    await yieldToBrowser();
     try{
       const fs=["deli-record","deli-abnormal","deli-stat"].map(id=>$id(id).files[0]);
       if(fs.some(f=>!f))throw Error("Choose all three Deli reports.");
-      fs.forEach(f=>{if(f.size>15*1024*1024)throw Error(f.name+" exceeds 15 MB.");if(!/\.(xls|xlsx)$/i.test(f.name))throw Error(f.name+" is not an XLS/XLSX workbook.");});
+      fs.forEach(f=>{if(f.size>15*1024*1024)throw Error(f.name+" exceeds 15 MB.");if(!/\\.(xls|xlsx)$/i.test(f.name))throw Error(f.name+" is not an XLS/XLSX workbook.");});
       const device=text($id("deli-device").value);if(!device)throw Error("Enter the mapped biometric device ID.");
-      updateProgress(10,"Loading SheetJS","Loading the spreadsheet parser in your browser",1);message("Loading SheetJS and reading workbooks…","");
-      XLSXLib=await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
-      updateProgress(22,"Reading workbooks","Opening all three Excel reports",2);
-      const books=await Promise.all(fs.map(async f=>XLSXLib.read(await f.arrayBuffer(),{type:"array",cellDates:true})));
-      updateProgress(35,"Checking report periods","Confirming all reports cover the same dates",2);
-      const p=books.map(periodOf),period=p.find(Boolean);if(!period)throw Error("Reporting period not found.");
+      updateProgress(10,"Loading SheetJS","Loading spreadsheet parser (30-second safety timeout)",1);
+      message("Loading SheetJS from the pinned CDN…","");
+      await yieldToBrowser();
+      await loadSheetJs();
+      const books=[];
+      for(let i=0;i<fs.length;i++){
+        updateProgress(22+Math.round(i*10/3),"Reading workbooks","Reading report "+(i+1)+" of 3: "+fs[i].name,2);
+        await yieldToBrowser();
+        const buffer=await fs[i].arrayBuffer();
+        books.push(XLSXLib.read(buffer,{type:"array",cellDates:true}));
+        await yieldToBrowser();
+      }
+      updateProgress(35,"Checking report periods","Scanning workbook header rows only",2);
+      await yieldToBrowser();
+      const p=books.map(periodOf),period=p.find(Boolean);if(!period)throw Error("Reporting period not found in report headers.");
       if(p.some(x=>!x||x.start!==period.start||x.end!==period.end))throw Error("The three reports must cover the same reporting period.");
-      updateProgress(48,"Parsing attendance data","Extracting punch pairs, abnormal entries and summary statistics",2);
-      const records=parseRecord(books[0],period),abnormal=parseAbnormal(books[1]),stats=parseStats(books[2]);
-      updateProgress(66,"Checking biometric mappings","Matching Deli IDs against effective-dated STIKI mappings",3);message("Checking effective-dated STIKI biometric mappings…","");
+      updateProgress(48,"Parsing attendance data","Extracting punch pairs and exception rows",2);
+      await yieldToBrowser();
+      const records=parseRecord(books[0],period);
+      await yieldToBrowser();
+      const abnormal=parseAbnormal(books[1]);
+      await yieldToBrowser();
+      const stats=parseStats(books[2]);
+      updateProgress(66,"Checking biometric mappings","Loading effective-dated STIKI mappings",3);
+      message("Checking effective-dated STIKI biometric mappings…","");
+      await yieldToBrowser();
       const result=await callPayrollApi("listBiometricMappings",{sessionToken:token}),mappings=Array.isArray(result.mappings)?result.mappings:[];
+      const mappingIndex=new Map();
+      mappings.forEach(m=>{
+        const key=String(m.deviceId||"").trim().toUpperCase()+"|"+String(m.biometricUserId||"").trim().toUpperCase();
+        if(!mappingIndex.has(key))mappingIndex.set(key,[]);
+        mappingIndex.get(key).push(m);
+      });
       updateProgress(78,"Reviewing attendance exceptions","Checking duplicates, missing punches and abnormal flags",3);
+      await yieldToBrowser();
       const abMap=new Map();abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!abMap.has(k))abMap.set(k,[]);abMap.get(k).push(a);});
       const existingKeys=new Set(records.map(r=>r.id+"|"+r.date));
       abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false});existingKeys.add(k);}});
       const rows=records.map(r=>{
-        const m=mappings.filter(x=>String(x.deviceId).trim().toUpperCase()===device.toUpperCase()&&String(x.biometricUserId).trim().toUpperCase()===r.id.toUpperCase()&&String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"")<=r.date&&(!x.effectiveTo||String(x.effectiveTo)>=r.date));
+        const candidates=mappingIndex.get(device.toUpperCase()+"|"+r.id.toUpperCase())||[];
+        const m=candidates.filter(x=>String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"").slice(0,10)<=r.date&&(!x.effectiveTo||String(x.effectiveTo).slice(0,10)>=r.date));
         const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];
         if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
         if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable punch cell");
@@ -711,12 +754,18 @@ async function renderDeliAttendanceImportPage() {
       $id("deli-period").textContent=period.start+" to "+period.end;
       $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
       $id("deli-source-summary").textContent=records.length+" populated employee-day rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+mappings.length+" mappings checked. Monthly totals are reconciliation-only.";
-      $id("deli-body").innerHTML=rows.slice(0,1500).map(r=>{
-        const who=r.mapped?r.mapped.employeeId+" — "+(r.mapped.employeeName||"Mapped employee"):"UNMATCHED";
-        const pairs=r.pairs.map(x=>x.in+" → "+x.out).join("; ")||"No complete pair";
-        const notes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ")||"—";
-        return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td></tr>";
-      }).join("");
+      const body=$id("deli-body");body.innerHTML="";
+      const visibleRows=rows.slice(0,1500),chunkSize=150;
+      for(let start=0;start<visibleRows.length;start+=chunkSize){
+        const chunk=visibleRows.slice(start,start+chunkSize);
+        body.insertAdjacentHTML("beforeend",chunk.map(r=>{
+          const who=r.mapped?r.mapped.employeeId+" — "+(r.mapped.employeeName||"Mapped employee"):"UNMATCHED";
+          const pairs=r.pairs.map(x=>x.in+" → "+x.out).join("; ")||"No complete pair";
+          const notes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ")||"—";
+          return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td></tr>";
+        }).join(""));
+        await yieldToBrowser();
+      }
       if(rows.length>1500)$id("deli-source-summary").textContent+=" Table limited to first 1,500 rows.";
       $id("deli-results").hidden=false;finishProgress(true,"All preview checks completed. No attendance or payroll data was written.");message("Preview completed. No attendance or payroll data was written.","success");
       console.info("STIKI Deli preview", {period,records:records.length,abnormal:abnormal.length,statistics:stats.length,mappings:mappings.length,issueCount});
