@@ -462,6 +462,7 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
   let accountRowNumber = 0;
   let employeeWritten = false;
   let accountWritten = false;
+  let sessionRevocationWarning = "";
   let desiredAccountStatus = transition.to === "ACTIVE"
     ? APP_CONFIG.ACCOUNT_STATUS.ACTIVE
     : APP_CONFIG.ACCOUNT_STATUS.INACTIVE;
@@ -543,12 +544,19 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
       }
       throw writeError;
     }
+
+    // Session revocation is attempted after the audited status change. A
+    // revocation failure must not roll back an already-audited status change.
+    if (linkedAccount && desiredAccountStatus !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
+      try {
+        revokeUserSessionsUnlocked_(linkedAccount.userId);
+      } catch (sessionError) {
+        sessionRevocationWarning = "Employee status was updated, but active sessions could not be fully revoked: " + sessionError.message;
+        console.error(sessionRevocationWarning);
+      }
+    }
   } finally {
     lock.releaseLock();
-  }
-
-  if (linkedAccount && desiredAccountStatus !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
-    revokeUserSessions_(linkedAccount.userId);
   }
 
   return {
@@ -557,7 +565,8 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
     userId: linkedAccount ? linkedAccount.userId : "",
     status: transition.to,
     accountStatus: linkedAccount ? desiredAccountStatus : "NO_LINKED_ACCOUNT",
-    message: "Employee and linked account status updated successfully."
+    sessionRevocationWarning: sessionRevocationWarning,
+    message: sessionRevocationWarning || "Employee and linked account status updated successfully."
   };
 }
 
