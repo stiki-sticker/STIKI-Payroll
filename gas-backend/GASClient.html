@@ -629,7 +629,7 @@ async function renderDeliAttendanceImportPage() {
     for(const sn of wb.SheetNames){
       const a=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:"",range:"A1:AZ8"});
       for(const row of a) for(const v of row){
-        const m=text(v).match(/(\\d{4}-\\d{2}-\\d{2})\\s*[~\\-]\\s*(\\d{4}-\\d{2}-\\d{2})/);
+        const m=text(v).match(/(\d{4}-\d{2}-\d{2})\s*[~\-]\s*(\d{4}-\d{2}-\d{2})/);
         if(m)return {start:m[1],end:m[2]};
       }
     }
@@ -699,7 +699,7 @@ async function renderDeliAttendanceImportPage() {
     try{
       const fs=["deli-record","deli-abnormal","deli-stat"].map(id=>$id(id).files[0]);
       if(fs.some(f=>!f))throw Error("Choose all three Deli reports.");
-      fs.forEach(f=>{if(f.size>15*1024*1024)throw Error(f.name+" exceeds 15 MB.");if(!/\\.(xls|xlsx)$/i.test(f.name))throw Error(f.name+" is not an XLS/XLSX workbook.");});
+      fs.forEach(f=>{if(f.size>15*1024*1024)throw Error(f.name+" exceeds 15 MB.");if(!/\.(xls|xlsx)$/i.test(f.name))throw Error(f.name+" is not an XLS/XLSX workbook.");});
       const device=text($id("deli-device").value);if(!device)throw Error("Enter the mapped biometric device ID.");
       updateProgress(10,"Loading SheetJS","Loading spreadsheet parser (30-second safety timeout)",1);
       message("Loading SheetJS from the pinned CDN…","");
