@@ -583,9 +583,10 @@ async function renderDeliAttendanceImportPage() {
   ].join("");
   const $id = id => document.getElementById(id);
   const message = (text,type) => { $id("deli-message").textContent=text; $id("deli-message").className="auth-message"+(type?" "+type:""); $id("deli-message").hidden=false; };
-  let progressStartedAt=0, progressTimer=null;
+  let progressStartedAt=0, progressTimer=null, currentProgressStep=0;
   const progressSteps=["Files","SheetJS","Parse reports","Match IDs","Build preview"];
   function updateProgress(percent,title,detail,activeStep,state="active") {
+    currentProgressStep=activeStep;
     const panel=$id("deli-progress");panel.hidden=false;
     $id("deli-progress-title").textContent=title;$id("deli-progress-percent").textContent=percent+"%";
     $id("deli-progress-fill").style.width=percent+"%";
@@ -601,7 +602,7 @@ async function renderDeliAttendanceImportPage() {
   }
   function finishProgress(ok,detail) {
     if(progressTimer){clearInterval(progressTimer);progressTimer=null;}
-    updateProgress(ok?100:($id("deli-progress-bar").getAttribute("aria-valuenow")||0),ok?"Preview ready":"Preview stopped",detail,ok?5:Math.min(4,Number($id("deli-progress-bar").getAttribute("aria-valuenow"))===0?0:4),ok?"done":"failed");
+    updateProgress(ok?100:Number($id("deli-progress-bar").getAttribute("aria-valuenow")||0),ok?"Preview ready":"Preview stopped",detail,ok?5:currentProgressStep,ok?"done":"failed");
     if(ok)[...$id("deli-progress-steps").children].forEach((node,index)=>{node.className="deli-progress-step done";node.textContent="✓ "+(index+1)+". "+progressSteps[index];});
   }
   $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
