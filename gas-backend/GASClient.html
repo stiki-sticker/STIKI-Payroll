@@ -869,7 +869,7 @@ async function renderDeliAttendanceImportPage() {
       $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
       $id("deli-source-summary").textContent=records.length+" employee-day preview rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+mappings.length+" mappings checked; "+workSchedules.length+" employee schedule rows checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; business-hour flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Employee shift checks require an active dated schedule. Monthly totals are reconciliation-only.";
       const body=$id("deli-body");body.innerHTML="";
-      const previewKeyFor=r=>{const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[]});let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);};
+      const previewKeyFor=r=>{const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);};
       const visibleRows=rows.slice(0,1500),chunkSize=150;
       for(let start=0;start<visibleRows.length;start+=chunkSize){
         const chunk=visibleRows.slice(start,start+chunkSize);
