@@ -143,6 +143,16 @@ function dispatchApiAction_(action, body) {
     return handleAttendanceApiAction_(action, body);
   }
 
+  // Business-level operating schedule settings.
+  const businessSettingsActions = [
+    "getBusinessOperatingSchedule",
+    "saveBusinessOperatingSchedule"
+  ];
+
+  if (businessSettingsActions.includes(action)) {
+    return handleBusinessSettingsApiAction_(action, body);
+  }
+
   // Shift definitions and employee assignments.
   const shiftActions = [
     "listShifts",
