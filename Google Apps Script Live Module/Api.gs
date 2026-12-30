@@ -122,6 +122,18 @@ function dispatchApiAction_(action, body) {
     return logoutUser_(body.sessionToken);
   }
 
+  // Effective-dated biometric device-to-employee mappings.
+  const biometricMappingActions = [
+    "listBiometricMappings",
+    "listBiometricMappingEmployees",
+    "saveBiometricMapping",
+    "deactivateBiometricMapping"
+  ];
+
+  if (biometricMappingActions.includes(action)) {
+    return handleBiometricMappingApiAction_(action, body);
+  }
+
   // Attendance events and employee attendance history.
   const attendanceActions = [
     "recordAttendanceEvent",
