@@ -32,6 +32,7 @@ const API_ACTIONS = [
   "developerBootstrap",
   "validateSession",
   "logout",
+  "listAuditLogs",
   "listUserAccounts",
   "createUserAccount",
   "resetUserPassword",
