@@ -51,8 +51,11 @@ function handleAttendanceApiAction_(action, body) {
  * Records one authenticated employee event.
  * body: { requestId, eventType, notes? }
  */
+/**
+ * Records one authenticated employee event and its audit evidence atomically
+ * under the script lock. A failed audit append rolls back a newly-created event.
+ */
 function recordAttendanceEvent_(user, body) {
-  // Keep the audit actor role in this function's own scope.
   const role = String(user.role || "").trim().toUpperCase();
   const employeeId = normalizeEmployeeId_(user.employeeId);
   if (!employeeId) throw new Error("Your account is not linked to an employee record.");
@@ -60,10 +63,7 @@ function recordAttendanceEvent_(user, body) {
   const requestId = String(body.requestId || "").trim();
   const eventType = String(body.eventType || "").trim().toUpperCase();
   const allowed = ["TIME_IN", "BREAK_START", "BREAK_END", "TIME_OUT"];
-
-  if (!/^[A-Za-z0-9_-]{12,100}$/.test(requestId)) {
-    throw new Error("A valid unique request ID is required.");
-  }
+  if (!/^[A-Za-z0-9_-]{12,100}$/.test(requestId)) throw new Error("A valid unique request ID is required.");
   if (!allowed.includes(eventType)) throw new Error("Invalid attendance event type.");
 
   const notes = String(body.notes || "").trim();
@@ -72,27 +72,6 @@ function recordAttendanceEvent_(user, body) {
   const employeeSheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const employeeMap = getHeaderMap_(employeeSheet);
   requireColumns_(employeeMap, ["Employee_ID", "Status"]);
-  const employeeRows = employeeSheet.getDataRange().getValues();
-  let employeeFound = false;
-  let activeEmployee = false;
-
-  for (let i = 1; i < employeeRows.length; i++) {
-    if (normalizeEmployeeId_(employeeRows[i][employeeMap.Employee_ID]) !== employeeId) {
-      continue;
-    }
-
-    if (employeeFound) {
-      throw new Error("Duplicate employee records detected.");
-    }
-
-    employeeFound = true;
-    activeEmployee =
-      normalizeStatus_(employeeRows[i][employeeMap.Status]) === "ACTIVE";
-  }
-
-  if (!employeeFound || !activeEmployee) {
-    throw new Error("Only active employee records can record attendance.");
-  }
 
   const sheet = getSheet_(APP_CONFIG.SHEETS.ATTENDANCE_EVENTS);
   const map = getHeaderMap_(sheet);
@@ -103,59 +82,60 @@ function recordAttendanceEvent_(user, body) {
 
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
-
-  let eventResult;
+  let appendedRow = 0;
   try {
-    // Idempotency: retries with the same request ID return the original event.
+    // Recheck employee eligibility while holding the same lock as the write.
+    const employeeRows = employeeSheet.getDataRange().getValues();
+    const employeeMatches = employeeRows.slice(1).filter(row =>
+      normalizeEmployeeId_(row[employeeMap.Employee_ID]) === employeeId
+    );
+    if (employeeMatches.length > 1) throw new Error("Duplicate employee records detected.");
+    if (!employeeMatches.length || normalizeStatus_(employeeMatches[0][employeeMap.Status]) !== "ACTIVE") {
+      throw new Error("Only active employee records can record attendance.");
+    }
+
     const lastRow = sheet.getLastRow();
     const values = lastRow > 1
       ? sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues()
       : [];
 
     for (let i = 0; i < values.length; i++) {
-      if (String(values[i][map.Request_ID] || "") === requestId) {
-        if (normalizeEmployeeId_(values[i][map.Employee_ID]) !== employeeId) {
-          throw new Error("Request ID is already in use.");
-        }
-        return {
-          ok: true,
-          duplicate: true,
-          event: attendanceEventPublic_(values[i], map)
-        };
+      if (String(values[i][map.Request_ID] || "") !== requestId) continue;
+      if (normalizeEmployeeId_(values[i][map.Employee_ID]) !== employeeId) {
+        throw new Error("Request ID is already in use.");
       }
+      const existing = attendanceEventPublic_(values[i], map);
+      // Repair an audit gap left by an earlier version without duplicating
+      // an audit row when the original evidence is already present.
+      if (!auditLogEntryExistsLocked_("RECORD_ATTENDANCE_EVENT", "ATTENDANCE", existing.eventId)) {
+        appendAuditLogLocked_(user.userId, role, "RECORD_ATTENDANCE_EVENT", "ATTENDANCE", existing.eventId, {
+          employeeId: employeeId, eventType: existing.eventType,
+          workDate: existing.workDate, source: "PERSONAL", repaired: true
+        });
+      }
+      return { ok: true, duplicate: true, event: existing };
     }
 
     const now = new Date();
     const workDate = Utilities.formatDate(now, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
-    const todays = values
-      .filter(row =>
-        normalizeEmployeeId_(row[map.Employee_ID]) === employeeId &&
-        attendanceWorkDate_(row[map.Work_Date]) === workDate
-      )
-      .sort((a, b) => new Date(a[map.Event_At]).getTime() - new Date(b[map.Event_At]).getTime());
+    const todays = values.filter(row =>
+      normalizeEmployeeId_(row[map.Employee_ID]) === employeeId &&
+      attendanceWorkDate_(row[map.Work_Date]) === workDate
+    ).sort((a, b) => new Date(a[map.Event_At]).getTime() - new Date(b[map.Event_At]).getTime());
 
-    const lastType = todays.length
-      ? String(todays[todays.length - 1][map.Event_Type] || "").toUpperCase()
-      : "";
-
+    const lastType = todays.length ? String(todays[todays.length - 1][map.Event_Type] || "").toUpperCase() : "";
     const validNext = {
-      "": ["TIME_IN"],
-      "TIME_IN": ["BREAK_START", "TIME_OUT"],
-      "BREAK_START": ["BREAK_END"],
-      "BREAK_END": ["BREAK_START", "TIME_OUT"],
-      "TIME_OUT": []
+      "": ["TIME_IN"], "TIME_IN": ["BREAK_START", "TIME_OUT"],
+      "BREAK_START": ["BREAK_END"], "BREAK_END": ["BREAK_START", "TIME_OUT"], "TIME_OUT": []
     };
-
     if (!validNext[lastType] || !validNext[lastType].includes(eventType)) {
-      throw new Error(
-        lastType === "TIME_OUT"
-          ? "You have already completed attendance for today."
-          : "This attendance action is not valid for your current attendance status."
-      );
+      throw new Error(lastType === "TIME_OUT"
+        ? "You have already completed attendance for today."
+        : "This attendance action is not valid for your current attendance status.");
     }
 
-    const row = new Array(sheet.getLastColumn()).fill("");
     const eventId = Utilities.getUuid();
+    const row = new Array(sheet.getLastColumn()).fill("");
     row[map.Event_ID] = eventId;
     row[map.Request_ID] = requestId;
     row[map.Employee_ID] = employeeId;
@@ -167,29 +147,35 @@ function recordAttendanceEvent_(user, body) {
     row[map.Actor_User_ID] = user.userId;
     row[map.Notes] = notes;
     row[map.Created_At] = now;
+    appendedRow = sheet.getLastRow() + 1;
     sheet.appendRow(row);
 
-    eventResult = {
-      eventId: eventId,
-      requestId: requestId,
-      employeeId: employeeId,
-      eventType: eventType,
-      eventAt: Utilities.formatDate(now, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd'T'HH:mm:ssXXX"),
-      workDate: workDate,
-      source: "PERSONAL"
+    appendAuditLogLocked_(user.userId, role, "RECORD_ATTENDANCE_EVENT", "ATTENDANCE", eventId, {
+      employeeId: employeeId, eventType: eventType, workDate: workDate, source: "PERSONAL"
+    });
+
+    return {
+      ok: true, duplicate: false,
+      event: {
+        eventId: eventId, requestId: requestId, employeeId: employeeId,
+        eventType: eventType,
+        eventAt: Utilities.formatDate(now, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd'T'HH:mm:ssXXX"),
+        workDate: workDate, source: "PERSONAL"
+      }
     };
+  } catch (error) {
+    if (appendedRow && sheet.getLastRow() >= appendedRow) {
+      try { sheet.deleteRow(appendedRow); }
+      catch (rollbackError) {
+        console.error("Attendance event rollback failed; event row " + appendedRow +
+          " may remain without confirmed audit evidence: " + rollbackError.message);
+        throw new Error(error.message + " Additionally, attendance rollback failed; administrator reconciliation is required.");
+      }
+    }
+    throw error;
   } finally {
     lock.releaseLock();
   }
-
-  writeAuditLog_(user.userId, role, "RECORD_ATTENDANCE_EVENT", "ATTENDANCE", eventResult.eventId, {
-    employeeId: employeeId,
-    eventType: eventType,
-    workDate: eventResult.workDate,
-    source: "PERSONAL"
-  });
-
-  return { ok: true, duplicate: false, event: eventResult };
 }
 
 function getAttendanceStatus_(employeeId) {
