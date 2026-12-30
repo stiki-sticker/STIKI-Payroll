@@ -650,7 +650,7 @@ async function renderDeliAttendanceImportPage() {
   }
   function punch(value) {
     const raw=text(value),lines=raw.split(/\n+/).map(s=>s.trim()).filter(Boolean),times=[];
-    lines.forEach(s=>{const m=s.match(/(?:^|\\s)([01]?\\d|2[0-3]):([0-5]\\d)(?::([0-5]\\d))?(?:\\.\\d+)?(?:$|\\s)/);if(m)times.push((m[1].length===1?"0"+m[1]:m[1])+":"+m[2]+(m[3]?":"+m[3]:""));});
+    lines.forEach(s=>{const m=s.match(/(?:^|\s)([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\.\d+)?(?:$|\s)/);if(m)times.push((m[1].length===1?"0"+m[1]:m[1])+":"+m[2]+(m[3]?":"+m[3]:""));});
     const pairs=[];for(let j=0;j+1<times.length;j+=2)pairs.push({in:times[j],out:times[j+1]});
     return {raw,lines,times,pairs,unmatchedTimes:times.length%2?times.slice(-1):[],incomplete:times.length%2===1,unreadable:lines.length>0&&times.length===0};
   }
@@ -810,12 +810,17 @@ async function renderDeliAttendanceImportPage() {
       mappings.filter(m=>String(m.deviceId||"").trim().toUpperCase()===device.toUpperCase()).forEach(m=>{
         const key=String(m.employeeId||"").toUpperCase();if(!mappingByEmployee.has(key))mappingByEmployee.set(key,[]);mappingByEmployee.get(key).push(m);
       });
+      const existingEmployeeDayKeys=new Set();
+      records.forEach(r=>{
+        const candidates=(mappingIndex.get(device.toUpperCase()+"|"+String(r.id||"").toUpperCase())||[]).filter(m=>String(m.status||"").toUpperCase()==="ACTIVE"&&String(m.effectiveFrom||"").slice(0,10)<=r.date&&(!m.effectiveTo||String(m.effectiveTo).slice(0,10)>=r.date));
+        if(candidates.length===1)existingEmployeeDayKeys.add(String(candidates[0].employeeId||"").toUpperCase()+"|"+r.date);
+      });
       // Create preview-only rows for scheduled workdays missing entirely from the Deli export.
       workSchedules.filter(entry=>String(entry.status||"").toUpperCase()==="ACTIVE"&&String(entry.dayType||"").toUpperCase()==="WORK").forEach(entry=>{
         const key=String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate;
-        if(existingKeys.has(key))return;
+        if(existingEmployeeDayKeys.has(key))return;
         const candidates=(mappingByEmployee.get(String(entry.employeeId||"").toUpperCase())||[]).filter(m=>String(m.status||"").toUpperCase()==="ACTIVE"&&String(m.effectiveFrom||"").slice(0,10)<=entry.workDate&&(!m.effectiveTo||String(m.effectiveTo).slice(0,10)>=entry.workDate));
-        if(candidates.length===1){records.push({id:candidates[0].biometricUserId,name:candidates[0].employeeName||"",date:entry.workDate,pairs:[],incomplete:false,unreadable:false,rawCells:[],unmatchedTimes:[],sourceRowMissing:true});existingKeys.add(key);}
+        if(candidates.length===1){records.push({id:candidates[0].biometricUserId,name:candidates[0].employeeName||"",date:entry.workDate,pairs:[],incomplete:false,unreadable:false,rawCells:[],unmatchedTimes:[],sourceRowMissing:true});existingKeys.add(candidates[0].biometricUserId+"|"+entry.workDate);existingEmployeeDayKeys.add(key);}
       });
       const rows=records.map(r=>{
         const candidates=mappingIndex.get(device.toUpperCase()+"|"+r.id.toUpperCase())||[];
