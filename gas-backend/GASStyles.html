@@ -130,6 +130,22 @@ form input::placeholder{color:#a4adbb}
 .workspace-footer span{padding:0 5px}
 .sidebar-scrim{display:none}
 .account-create-form{display:grid;gap:10px;max-width:520px;margin-top:20px}
+
+.business-schedule-meta{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:20px 0}
+.business-schedule-meta label,.business-day-row>label:not(.business-day-toggle){display:grid;gap:7px;font-size:11px;font-weight:700;color:#475569}
+.business-schedule-meta input,.business-schedule-meta input[readonly],.business-day-row input[type=time]{width:100%;min-height:42px;border:1px solid #dbe2ec;border-radius:8px;padding:9px 11px;background:#fff;color:#172033}
+.settings-note{padding:14px 16px;background:#f6f8fc;border:1px solid #e6ebf4;border-radius:10px;margin:18px 0;color:#34425b}
+.settings-note strong{font-size:12px}.settings-note p{font-size:12px;line-height:1.65;color:#718096;margin:5px 0 0}
+.business-days-list{border-top:1px solid #edf0f5}
+.business-day-row{display:grid;grid-template-columns:minmax(110px,1.2fr) minmax(120px,1fr) minmax(120px,1fr) 65px;gap:14px;align-items:center;padding:13px 2px;border-bottom:1px solid #edf0f5}
+.business-day-toggle{display:flex;align-items:center;gap:9px;font-size:12px;color:#34425b}
+.business-day-toggle input{width:16px;height:16px;accent-color:#31569a}
+.business-day-row input:disabled{background:#f5f6f8;color:#a0a8b5}
+.business-day-status{font-size:11px;font-weight:700;color:#64748b}
+.settings-actions{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-top:20px}
+.business-history-row{display:flex;justify-content:space-between;gap:14px;padding:12px 0;border-bottom:1px solid #edf0f5;font-size:12px;color:#475569}
+.business-history-row span{color:#7b8799;text-align:right}
+
 .account-create-form label{font-size:12px;font-weight:700;color:#475569}
 .account-create-form input,.account-create-form select{width:100%;min-height:44px;border:1px solid #dbe2ec;border-radius:9px;padding:10px 12px;background:#fff;color:#172033}
 .account-create-form .primary-button{margin-top:8px;max-width:100%}
