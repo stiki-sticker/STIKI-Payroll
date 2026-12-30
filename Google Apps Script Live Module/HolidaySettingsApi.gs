@@ -29,33 +29,103 @@ function holidayDateString_(value) {
   if (/^\d{4}-\d{2}-\d{2}$/.test(text)) return text;
   return text;
 }
-function saveHoliday_(actor,body) {
-  const date=attendanceParseDate_(body.holidayDate,"holidayDate");
-  const name=String(body.holidayName||"").trim(), type=String(body.holidayType||"").trim().toUpperCase(), region=String(body.region||"PH").trim().toUpperCase();
-  if(!date)throw new Error("A valid holiday date is required.");
-  if(!name||name.length>120)throw new Error("Holiday name is required (maximum 120 characters).");
-  if(!["REGULAR","SPECIAL"].includes(type))throw new Error("Holiday type must be Regular or Special.");
-  if(!region||region.length>40)throw new Error("A valid region is required.");
-  const {sheet,map}=holidaySheet_(), id=String(body.holidayId||"").trim();
-  const rows=sheet.getLastRow()>1?sheet.getRange(2,1,sheet.getLastRow()-1,sheet.getLastColumn()).getValues():[];
-  let rowNumber=0;
-  rows.forEach((row,i)=>{if(id&&String(row[map.Holiday_ID]||"").trim()===id)rowNumber=i+2;});
-  if(id&&!rowNumber)throw new Error("Holiday record was not found.");
-  if(!id&&rows.some(row=>holidayDateString_(row[map.Holiday_Date])===date&&String(row[map.Region]||"PH").toUpperCase()===region&&String(row[map.Status]||"ACTIVE").toUpperCase()==="ACTIVE"))throw new Error("An active holiday already exists for this date and region.");
-  const holidayId=id||Utilities.getUuid(), values={Holiday_ID:holidayId,Holiday_Date:date,Holiday_Name:name,Holiday_Type:type,Region:region,Status:"ACTIVE"};
-  if(rowNumber){Object.keys(values).forEach(key=>sheet.getRange(rowNumber,map[key]+1).setValue(values[key]));}
-  else {const row=new Array(sheet.getLastColumn()).fill("");Object.keys(values).forEach(key=>row[map[key]]=values[key]);sheet.appendRow(row);}
-  writeAuditLog_(actor.userId,actor.role,id?"UPDATE_HOLIDAY":"CREATE_HOLIDAY","HOLIDAY",holidayId,values);
-  return {ok:true,holidayId:holidayId,message:"Holiday saved."};
+function saveHoliday_(actor, body) {
+  const date = attendanceParseDate_(body.holidayDate, "holidayDate");
+  const name = String(body.holidayName || "").trim();
+  const type = String(body.holidayType || "").trim().toUpperCase();
+  const region = String(body.region || "PH").trim().toUpperCase();
+  const id = String(body.holidayId || "").trim();
+  if (!date) throw new Error("A valid holiday date is required.");
+  if (!name || name.length > 120) throw new Error("Holiday name is required (maximum 120 characters).");
+  if (!["REGULAR", "SPECIAL"].includes(type)) throw new Error("Holiday type must be Regular or Special.");
+  if (!region || region.length > 40) throw new Error("A valid region is required.");
+
+  const { sheet, map } = holidaySheet_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let appendedRow = 0;
+  let snapshot = null;
+  try {
+    const rows = sheet.getLastRow() > 1
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+    const matches = [];
+    rows.forEach((row, index) => {
+      if (id && String(row[map.Holiday_ID] || "").trim() === id) matches.push({ row: row, rowNumber: index + 2 });
+      if (String(row[map.Holiday_ID] || "").trim() !== id &&
+          holidayDateString_(row[map.Holiday_Date]) === date &&
+          String(row[map.Region] || "PH").trim().toUpperCase() === region &&
+          String(row[map.Status] || "ACTIVE").trim().toUpperCase() === "ACTIVE") {
+        throw new Error("An active holiday already exists for this date and region.");
+      }
+    });
+    if (id && matches.length !== 1) {
+      throw new Error(matches.length ? "Duplicate holiday IDs detected." : "Holiday record was not found.");
+    }
+    const holidayId = id || Utilities.getUuid();
+    const values = {
+      Holiday_ID: holidayId, Holiday_Date: date, Holiday_Name: name,
+      Holiday_Type: type, Region: region, Status: "ACTIVE"
+    };
+    const action = id ? "UPDATE_HOLIDAY" : "CREATE_HOLIDAY";
+    if (id) {
+      const rowNumber = matches[0].rowNumber;
+      snapshot = { rowNumber: rowNumber, values: sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn()).getValues()[0] };
+      Object.keys(values).forEach(key => sheet.getRange(rowNumber, map[key] + 1).setValue(values[key]));
+    } else {
+      const row = new Array(sheet.getLastColumn()).fill("");
+      Object.keys(values).forEach(key => row[map[key]] = values[key]);
+      appendedRow = sheet.getLastRow() + 1;
+      sheet.appendRow(row);
+    }
+    appendAuditLogLocked_(actor.userId, actor.role, action, "HOLIDAY", holidayId, values);
+    return { ok: true, holidayId: holidayId, message: "Holiday saved." };
+  } catch (error) {
+    if (snapshot) {
+      try { sheet.getRange(snapshot.rowNumber, 1, 1, snapshot.values.length).setValues([snapshot.values]); }
+      catch (rollbackError) { console.error("Holiday update rollback failed: " + rollbackError.message); }
+    }
+    if (appendedRow && sheet.getLastRow() >= appendedRow) {
+      try { sheet.deleteRow(appendedRow); }
+      catch (rollbackError) { console.error("Holiday create rollback failed: " + rollbackError.message); }
+    }
+    throw error;
+  } finally {
+    lock.releaseLock();
+  }
 }
-function deactivateHoliday_(actor,body) {
-  const id=String(body.holidayId||"").trim();if(!id)throw new Error("Holiday ID is required.");
-  const {sheet,map}=holidaySheet_(), rows=sheet.getLastRow()>1?sheet.getRange(2,1,sheet.getLastRow()-1,sheet.getLastColumn()).getValues():[];
-  const index=rows.findIndex(row=>String(row[map.Holiday_ID]||"").trim()===id);
-  if(index<0)throw new Error("Holiday record was not found.");
-  sheet.getRange(index+2,map.Status+1).setValue("INACTIVE");
-  writeAuditLog_(actor.userId,actor.role,"DEACTIVATE_HOLIDAY","HOLIDAY",id,{status:"INACTIVE"});
-  return {ok:true,holidayId:id,status:"INACTIVE"};
+
+function deactivateHoliday_(actor, body) {
+  const id = String(body.holidayId || "").trim();
+  if (!id) throw new Error("Holiday ID is required.");
+  const { sheet, map } = holidaySheet_();
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let snapshot = null;
+  try {
+    const rows = sheet.getLastRow() > 1
+      ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues() : [];
+    const matches = [];
+    rows.forEach((row, index) => {
+      if (String(row[map.Holiday_ID] || "").trim() === id) matches.push({ row: row, rowNumber: index + 2 });
+    });
+    if (matches.length !== 1) throw new Error(matches.length ? "Duplicate holiday IDs detected." : "Holiday record was not found.");
+    const match = matches[0];
+    if (String(match.row[map.Status] || "ACTIVE").toUpperCase() !== "ACTIVE") {
+      throw new Error("Only an active holiday can be deactivated.");
+    }
+    snapshot = { rowNumber: match.rowNumber, values: sheet.getRange(match.rowNumber, 1, 1, sheet.getLastColumn()).getValues()[0] };
+    sheet.getRange(match.rowNumber, map.Status + 1).setValue("INACTIVE");
+    appendAuditLogLocked_(actor.userId, actor.role, "DEACTIVATE_HOLIDAY", "HOLIDAY", id, { status: "INACTIVE" });
+    return { ok: true, holidayId: id, status: "INACTIVE" };
+  } catch (error) {
+    if (snapshot) {
+      try { sheet.getRange(snapshot.rowNumber, 1, 1, snapshot.values.length).setValues([snapshot.values]); }
+      catch (rollbackError) { console.error("Holiday deactivation rollback failed: " + rollbackError.message); }
+    }
+    throw error;
+  } finally {
+    lock.releaseLock();
+  }
 }
 function seedPhilippineHolidayCalendar_(actor) {
   const entries=[
