@@ -517,10 +517,13 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
       employeeWritten = true;
       employeeSheet.getRange(employeeRowNumber, employeeMap.Updated_At + 1).setValue(new Date());
 
-      // Revoke active sessions whenever the linked account is not ACTIVE.
-      if (linkedAccount && desiredAccountStatus !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
-        revokeUserSessionsUnlocked_(linkedAccount.userId);
-      }
+      // Persist audit evidence before releasing the lock. If audit append
+      // fails, both status columns are restored below.
+      appendAuditLogLocked_(actor.userId, actor.role, transition.audit, "EMPLOYEE", id, {
+        previousStatus: transition.from,
+        newStatus: transition.to,
+        linkedUserId: linkedAccount ? linkedAccount.userId : ""
+      });
     } catch (writeError) {
       // Best-effort rollback keeps the two status columns aligned if a sheet
       // write or session revocation fails partway through the operation.
@@ -544,11 +547,9 @@ function updateEmployeeLifecycle_(actor, employeeId, action) {
     lock.releaseLock();
   }
 
-  writeAuditLog_(actor.userId, actor.role, transition.audit, "EMPLOYEE", id, {
-    previousStatus: transition.from,
-    newStatus: transition.to,
-    linkedUserId: linkedAccount ? linkedAccount.userId : ""
-  });
+  if (linkedAccount && desiredAccountStatus !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE) {
+    revokeUserSessions_(linkedAccount.userId);
+  }
 
   return {
     ok: true,
@@ -620,14 +621,16 @@ function updateEmployee_(actor, employeeId, data) {
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const map = getHeaderMap_(sheet);
   requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Updated_At","Permanently_Deleted_At"]);
-  const lock = LockService.getScriptLock(); lock.waitLock(10000);
-  let rowNumber;
+  const lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  let rowNumber = 0;
+  let snapshot = null;
   try {
-    const freshActor = requireEmployeeEditPermission_(actor);
+    requireEmployeeEditPermission_(actor);
     validateEmployeeDepartmentPosition_(employee.departmentId, employee.positionId);
     const values = sheet.getDataRange().getValues();
     let originalEmail = "";
-    for (let i=1;i<values.length;i++) {
+    for (let i = 1; i < values.length; i++) {
       const existingId = normalizeEmployeeId_(values[i][map.Employee_ID]);
       if (existingId === id) {
         if (rowNumber) throw new Error("Duplicate Employee_ID detected.");
@@ -638,20 +641,42 @@ function updateEmployee_(actor, employeeId, data) {
         originalEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
       }
       const existingEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
-      if (existingId !== id && existingEmail && existingEmail === employee.email) throw new Error("Another employee record already uses this email address.");
+      if (existingId !== id && existingEmail && existingEmail === employee.email) {
+        throw new Error("Another employee record already uses this email address.");
+      }
     }
     if (!rowNumber) throw new Error("Employee record not found.");
-    if (originalEmail && originalEmail !== employee.email && getUserByEmployeeId_(id)) throw new Error("This employee email is linked to a sign-in account. Update the Firebase account email workflow before changing it here.");
-    const set = (column, value) => sheet.getRange(rowNumber, map[column]+1).setValue(value);
-    set("First_Name",employee.firstName); set("Middle_Name",employee.middleName); set("Last_Name",employee.lastName);
-    set("Email",employee.email); set("Mobile",employee.mobile); set("Department_ID",employee.departmentId); set("Position_ID",employee.positionId);
-    set("Employment_Type",employee.employmentType); set("Hire_Date",new Date(employee.hireDate+"T00:00:00"));
-    set("Basic_Salary",employee.basicSalary); set("Status",employee.status); set("Updated_At",new Date());
-    if (map.Employment_Category !== undefined) set("Employment_Category",employee.employmentCategory);
-    if (map.Last_Working_Day !== undefined) set("Last_Working_Day",employee.lastWorkingDay ? new Date(employee.lastWorkingDay+"T00:00:00") : "");
-    if (map.Employment_Details_Status !== undefined) set("Employment_Details_Status", employee.employmentType && employee.hireDate ? "VERIFIED" : "PENDING_VERIFICATION");
-  } finally { lock.releaseLock(); }
-  writeAuditLog_(currentActor.userId,currentActor.role,"UPDATE_EMPLOYEE","EMPLOYEE",id,{departmentId:employee.departmentId,positionId:employee.positionId});
+    if (originalEmail && originalEmail !== employee.email && getUserByEmployeeId_(id)) {
+      throw new Error("This employee email is linked to a sign-in account. Update the Firebase account email workflow before changing it here.");
+    }
+
+    snapshot = sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn()).getValues()[0];
+    const set = (column, value) => sheet.getRange(rowNumber, map[column] + 1).setValue(value);
+    set("First_Name", employee.firstName); set("Middle_Name", employee.middleName); set("Last_Name", employee.lastName);
+    set("Email", employee.email); set("Mobile", employee.mobile); set("Department_ID", employee.departmentId); set("Position_ID", employee.positionId);
+    set("Employment_Type", employee.employmentType); set("Hire_Date", new Date(employee.hireDate + "T00:00:00"));
+    set("Basic_Salary", employee.basicSalary); set("Status", employee.status); set("Updated_At", new Date());
+    if (map.Employment_Category !== undefined) set("Employment_Category", employee.employmentCategory);
+    if (map.Last_Working_Day !== undefined) set("Last_Working_Day", employee.lastWorkingDay ? new Date(employee.lastWorkingDay + "T00:00:00") : "");
+    if (map.Employment_Details_Status !== undefined) {
+      set("Employment_Details_Status", employee.employmentType && employee.hireDate ? "VERIFIED" : "PENDING_VERIFICATION");
+    }
+
+    appendAuditLogLocked_(currentActor.userId, currentActor.role, "UPDATE_EMPLOYEE", "EMPLOYEE", id, {
+      departmentId: employee.departmentId, positionId: employee.positionId
+    });
+  } catch (error) {
+    if (snapshot && rowNumber) {
+      try { sheet.getRange(rowNumber, 1, 1, snapshot.length).setValues([snapshot]); }
+      catch (rollbackError) {
+        console.error("Employee profile rollback failed: " + rollbackError.message);
+        throw new Error(error.message + " Employee rollback also failed; administrator reconciliation is required.");
+      }
+    }
+    throw error;
+  } finally {
+    lock.releaseLock();
+  }
   return {ok:true,employeeId:id,message:"Employee record updated successfully."};
 }
 
