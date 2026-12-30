@@ -600,7 +600,7 @@ async function renderDeliAttendanceImportPage() {
     '<div class="deli-metric"><strong id="deli-matched">0</strong><span>Mapped days</span></div>',
     '<div class="deli-metric"><strong id="deli-issues">0</strong><span>Review items</span></div></div>',
     '<p id="deli-source-summary" class="deli-muted"></p><div class="deli-table-wrap"><table class="deli-table">',
-    '<thead><tr><th>Biometric ID</th><th>Date</th><th>STIKI employee</th><th>Punch pairs</th><th>Raw punch cells</th><th>Abnormal note</th><th>Validation</th></tr></thead>',
+    '<thead><tr><th>Biometric ID</th><th>Date</th><th>STIKI employee</th><th>Punch pairs</th><th>Raw punch cells</th><th>Abnormal note</th><th>Validation</th><th>Admin decision</th></tr></thead>',
     '<tbody id="deli-body"></tbody></table></div><p class="deli-muted">Deli statistic totals are reconciliation references only; they are not STIKI payroll calculations.</p></section>'
   ].join("");
   const $id = id => document.getElementById(id);
@@ -793,6 +793,9 @@ async function renderDeliAttendanceImportPage() {
       const operatingSchedule=businessSettings.current&&businessSettings.current.days?businessSettings.current:null;
       const scheduleResult=await callPayrollApi("listWorkSchedules",{sessionToken:token,fromDate:period.start,toDate:period.end});
       const workSchedules=Array.isArray(scheduleResult.schedules)?scheduleResult.schedules:[];
+      const exceptionResult=await callPayrollApi("listAttendanceImportExceptions",{sessionToken:token});
+      const existingResolutions=new Map();
+      (Array.isArray(exceptionResult.resolutions)?exceptionResult.resolutions:[]).forEach(item=>{if(!existingResolutions.has(item.previewKey))existingResolutions.set(item.previewKey,item);});
       const mappingIndex=new Map();
       mappings.forEach(m=>{
         const key=String(m.deviceId||"").trim().toUpperCase()+"|"+String(m.biometricUserId||"").trim().toUpperCase();
@@ -866,6 +869,7 @@ async function renderDeliAttendanceImportPage() {
       $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
       $id("deli-source-summary").textContent=records.length+" employee-day preview rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+mappings.length+" mappings checked; "+workSchedules.length+" employee schedule rows checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; business-hour flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Employee shift checks require an active dated schedule. Monthly totals are reconciliation-only.";
       const body=$id("deli-body");body.innerHTML="";
+      const previewKeyFor=r=>{const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[]});let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);};
       const visibleRows=rows.slice(0,1500),chunkSize=150;
       for(let start=0;start<visibleRows.length;start+=chunkSize){
         const chunk=visibleRows.slice(start,start+chunkSize);
@@ -875,10 +879,25 @@ async function renderDeliAttendanceImportPage() {
           const notes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ")||"—";
           const rawDetails=r.rawCells&&r.rawCells.length?r.rawCells.map(cell=>"Sheet row "+cell.sheetRow+" | raw: "+cell.raw+" | parsed: "+(cell.times.join(", ")||"none")+" | unmatched: "+(cell.unmatchedTimes.join(", ")||"none")).join("\n"):"No non-empty punch cells in the Deli record.";
           const rawHtml='<details class="deli-raw"><summary>'+(r.rawCells?r.rawCells.length:0)+' source cell(s)</summary><pre>'+esc(rawDetails)+'</pre></details>';
-          return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+rawHtml+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td></tr>";
+          const previewKey=previewKeyFor(r),savedDecision=existingResolutions.get(previewKey);
+          const decisionHtml=savedDecision?'<span class="deli-tag">'+esc(savedDecision.classification)+' · recorded</span>':(r.mapped&&r.issues.length?'<details class="deli-raw"><summary>Record decision</summary><label>Classification <select data-classification="'+start+'-'+(start+visibleRows.length)+'-'+visibleRows.indexOf(r)+'"><option value="">Choose…</option><option value="CONFIRMED_REST_DAY">Confirmed rest day</option><option value="CONFIRMED_HOLIDAY">Confirmed holiday</option><option value="MISSING_PUNCH">Missing punch</option><option value="EXPORT_ISSUE">Export issue</option><option value="ACCEPTED_WITH_EVIDENCE">Accepted with evidence</option><option value="OTHER">Other</option></select></label><textarea data-reason="'+previewKey+'" rows="2" placeholder="Reason / supporting context"></textarea><button class="secondary-button" type="button" data-resolve-key="'+esc(previewKey)+'">Save decision</button></details>':'—');
+          return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+rawHtml+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td><td>"+decisionHtml+"</td></tr>";
         }).join(""));
         await yieldToBrowser();
       }
+      body.onclick=async event=>{
+        const button=event.target.closest("[data-resolve-key]");if(!button)return;
+        const key=button.getAttribute("data-resolve-key"),row=rows.find(item=>previewKeyFor(item)===key);if(!row||!row.mapped)return;
+        const details=button.closest("details"),classification=details.querySelector("select").value,reason=details.querySelector("textarea").value.trim();
+        if(!classification||!reason){message("Choose a classification and enter the reason before saving.","error");return;}
+        button.disabled=true;button.textContent="Saving…";
+        try{
+          const saved=await callPayrollApi("resolveAttendanceImportException",{sessionToken:token,previewKey:key,deviceId:device,biometricUserId:row.id,employeeId:row.mapped.employeeId,workDate:row.date,exceptionCode:row.issues.join("; "),classification,reason,sourceEvidence:{pairs:row.pairs,rawCells:row.rawCells||[],unmatchedTimes:row.unmatchedTimes||[],abnormal:row.ab||[],issues:row.issues}});
+          existingResolutions.set(key,{previewKey:key,classification:classification,resolutionId:saved.resolutionId});
+          details.innerHTML='<span class="deli-tag">'+esc(classification)+' · recorded</span><p class="deli-muted">Original source evidence was not changed.</p>';
+          message("Administrator decision recorded for "+row.mapped.employeeId+" on "+row.date+".","success");
+        }catch(error){button.disabled=false;button.textContent="Save decision";message(error.message||"Could not save exception decision.","error");}
+      };
       if(rows.length>1500)$id("deli-source-summary").textContent+=" Table limited to first 1,500 rows.";
 
       // Build an independent, read-only biometric ID summary from all parsed rows.
