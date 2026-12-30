@@ -536,6 +536,17 @@ async function renderDeliAttendanceImportPage() {
     '.deli-file label{display:block;font-size:12px;font-weight:700;margin-bottom:8px}',
     '.deli-file input{width:100%;font-size:12px}.deli-muted{font-size:12px;color:#64748b;line-height:1.55}',
     '.deli-warning{padding:12px;border-radius:9px;background:#fff7e8;color:#854d0e;font-size:12px;line-height:1.5;margin:12px 0}',
+    '.deli-progress{border:1px solid #e2e8f0;border-radius:12px;padding:15px;margin:15px 0;background:#fff}',
+    '.deli-progress-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}',
+    '.deli-progress-track{height:10px;background:#e9eef5;border-radius:20px;overflow:hidden}',
+    '.deli-progress-fill{height:100%;width:0;background:#26966c;border-radius:20px;transition:width .2s ease}',
+    '.deli-progress-meta{display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:11px;color:#64748b}',
+    '.deli-progress-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:14px}',
+    '.deli-progress-step{font-size:11px;color:#94a3b8;padding-top:8px;border-top:3px solid #e2e8f0}',
+    '.deli-progress-step.active{color:#1d4ed8;border-color:#3b82f6;font-weight:700}',
+    '.deli-progress-step.done{color:#15803d;border-color:#16a34a}',
+    '.deli-progress-step.failed{color:#b91c1c;border-color:#dc2626}',
+    '@media(max-width:760px){.deli-progress-steps{grid-template-columns:1fr 1fr}.deli-progress-meta{flex-wrap:wrap}}'
     '.deli-controls{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.deli-controls label{display:grid;gap:5px;font-size:12px;font-weight:700}',
     '.deli-controls input{padding:9px;border:1px solid #cbd5e1;border-radius:8px}',
     '.deli-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:15px 0}',
@@ -556,7 +567,11 @@ async function renderDeliAttendanceImportPage() {
     '</div><div class="deli-controls"><label>Biometric device ID<input id="deli-device" value="DELI-01" maxlength="100"></label>',
     '<button class="primary-button" id="deli-run" type="button">Parse and validate preview</button>',
     '<button class="secondary-button" id="deli-clear" type="button">Clear</button></div>',
-    '<p id="deli-message" class="auth-message" role="status" hidden></p></section>',
+    '<div class="deli-progress" id="deli-progress" hidden aria-live="polite"><div class="deli-progress-head"><strong id="deli-progress-title">Ready</strong><strong id="deli-progress-percent">0%</strong></div>',
+    '<div class="deli-progress-track" role="progressbar" aria-label="Attendance preview progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="deli-progress-bar"><div class="deli-progress-fill" id="deli-progress-fill"></div></div>',
+    '<div class="deli-progress-meta"><span id="deli-progress-detail">Waiting to start</span><span id="deli-progress-elapsed">Elapsed 0:00</span></div>',
+    '<div class="deli-progress-steps" id="deli-progress-steps"><div class="deli-progress-step">1. Files</div><div class="deli-progress-step">2. SheetJS</div><div class="deli-progress-step">3. Parse reports</div><div class="deli-progress-step">4. Match IDs</div><div class="deli-progress-step">5. Build preview</div></div></div>',
+    '<p id="deli-message" class="auth-message" role="status" hidden></p></section>'
     '<section class="content-card" id="deli-results" hidden><h2>Validation summary</h2><p id="deli-period" class="deli-muted"></p>',
     '<div class="deli-metrics"><div class="deli-metric"><strong id="deli-days">0</strong><span>Employee-days</span></div>',
     '<div class="deli-metric"><strong id="deli-pairs">0</strong><span>Punch pairs</span></div>',
@@ -568,7 +583,28 @@ async function renderDeliAttendanceImportPage() {
   ].join("");
   const $id = id => document.getElementById(id);
   const message = (text,type) => { $id("deli-message").textContent=text; $id("deli-message").className="auth-message"+(type?" "+type:""); $id("deli-message").hidden=false; };
-  $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-message").hidden=true;});
+  let progressStartedAt=0, progressTimer=null;
+  const progressSteps=["Files","SheetJS","Parse reports","Match IDs","Build preview"];
+  function updateProgress(percent,title,detail,activeStep,state="active") {
+    const panel=$id("deli-progress");panel.hidden=false;
+    $id("deli-progress-title").textContent=title;$id("deli-progress-percent").textContent=percent+"%";
+    $id("deli-progress-fill").style.width=percent+"%";
+    const bar=$id("deli-progress-bar");bar.setAttribute("aria-valuenow",String(percent));
+    $id("deli-progress-detail").textContent=detail;
+    const elapsed=Math.max(0,Math.floor((Date.now()-progressStartedAt)/1000));
+    $id("deli-progress-elapsed").textContent="Elapsed "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0");
+    [...$id("deli-progress-steps").children].forEach((node,index)=>{
+      node.className="deli-progress-step"+(index<activeStep?" done":index===activeStep?" "+state:"");
+      if(index<activeStep)node.textContent="✓ "+(index+1)+". "+progressSteps[index];
+      else node.textContent=(index+1)+". "+progressSteps[index];
+    });
+  }
+  function finishProgress(ok,detail) {
+    if(progressTimer){clearInterval(progressTimer);progressTimer=null;}
+    updateProgress(ok?100:($id("deli-progress-bar").getAttribute("aria-valuenow")||0),ok?"Preview ready":"Preview stopped",detail,ok?5:Math.min(4,Number($id("deli-progress-bar").getAttribute("aria-valuenow"))===0?0:4),ok?"done":"failed");
+    if(ok)[...$id("deli-progress-steps").children].forEach((node,index)=>{node.className="deli-progress-step done";node.textContent="✓ "+(index+1)+". "+progressSteps[index];});
+  }
+  $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
   let XLSXLib = null;
   const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
   function periodOf(wb) {
@@ -622,19 +658,25 @@ async function renderDeliAttendanceImportPage() {
   function esc(v){return escapeHtml(v===null||v===undefined?"":v);}
   $id("deli-run").addEventListener("click",async()=>{
     const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";$id("deli-results").hidden=true;
+    progressStartedAt=Date.now();if(progressTimer)clearInterval(progressTimer);progressTimer=setInterval(()=>{const elapsed=Math.max(0,Math.floor((Date.now()-progressStartedAt)/1000));$id("deli-progress-elapsed").textContent="Elapsed "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0");},1000);
+    updateProgress(3,"Checking selected files","Validating the three report files and device ID",0);
     try{
       const fs=["deli-record","deli-abnormal","deli-stat"].map(id=>$id(id).files[0]);
       if(fs.some(f=>!f))throw Error("Choose all three Deli reports.");
       fs.forEach(f=>{if(f.size>15*1024*1024)throw Error(f.name+" exceeds 15 MB.");if(!/\.(xls|xlsx)$/i.test(f.name))throw Error(f.name+" is not an XLS/XLSX workbook.");});
       const device=text($id("deli-device").value);if(!device)throw Error("Enter the mapped biometric device ID.");
-      message("Loading SheetJS and reading workbooks…","");
+      updateProgress(10,"Loading SheetJS","Loading the spreadsheet parser in your browser",1);message("Loading SheetJS and reading workbooks…","");
       XLSXLib=await import("https://cdn.sheetjs.com/xlsx-0.20.3/package/xlsx.mjs");
+      updateProgress(22,"Reading workbooks","Opening all three Excel reports",2);
       const books=await Promise.all(fs.map(async f=>XLSXLib.read(await f.arrayBuffer(),{type:"array",cellDates:true})));
+      updateProgress(35,"Checking report periods","Confirming all reports cover the same dates",2);
       const p=books.map(periodOf),period=p.find(Boolean);if(!period)throw Error("Reporting period not found.");
       if(p.some(x=>!x||x.start!==period.start||x.end!==period.end))throw Error("The three reports must cover the same reporting period.");
+      updateProgress(48,"Parsing attendance data","Extracting punch pairs, abnormal entries and summary statistics",2);
       const records=parseRecord(books[0],period),abnormal=parseAbnormal(books[1]),stats=parseStats(books[2]);
-      message("Checking effective-dated STIKI biometric mappings…","");
+      updateProgress(66,"Checking biometric mappings","Matching Deli IDs against effective-dated STIKI mappings",3);message("Checking effective-dated STIKI biometric mappings…","");
       const result=await callPayrollApi("listBiometricMappings",{sessionToken:token}),mappings=Array.isArray(result.mappings)?result.mappings:[];
+      updateProgress(78,"Reviewing attendance exceptions","Checking duplicates, missing punches and abnormal flags",3);
       const abMap=new Map();abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!abMap.has(k))abMap.set(k,[]);abMap.get(k).push(a);});
       const existingKeys=new Set(records.map(r=>r.id+"|"+r.date));
       abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false});existingKeys.add(k);}});
@@ -646,6 +688,7 @@ async function renderDeliAttendanceImportPage() {
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
         return {...r,mapped,ab,issues};
       });
+      updateProgress(90,"Preparing validation preview","Calculating summary counts and rendering employee-day results",4);
       const dayCount=new Set(rows.map(r=>r.id+"|"+r.date)).size,pairCount=rows.reduce((n,r)=>n+r.pairs.length,0);
       const mappedCount=new Set(rows.filter(r=>r.mapped).map(r=>r.id+"|"+r.date)).size,issueCount=rows.reduce((n,r)=>n+r.issues.length,0);
       $id("deli-period").textContent=period.start+" to "+period.end;
@@ -658,9 +701,9 @@ async function renderDeliAttendanceImportPage() {
         return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td></tr>";
       }).join("");
       if(rows.length>1500)$id("deli-source-summary").textContent+=" Table limited to first 1,500 rows.";
-      $id("deli-results").hidden=false;message("Preview completed. No attendance or payroll data was written.","success");
+      $id("deli-results").hidden=false;finishProgress(true,"All preview checks completed. No attendance or payroll data was written.");message("Preview completed. No attendance or payroll data was written.","success");
       console.info("STIKI Deli preview", {period,records:records.length,abnormal:abnormal.length,statistics:stats.length,mappings:mappings.length,issueCount});
-    }catch(e){console.error(e);message(e.message||"Deli preview failed.","error");}
+    }catch(e){console.error(e);finishProgress(false,e.message||"Preview failed. Correct the issue and retry.");message(e.message||"Deli preview failed.","error");}
     finally{btn.disabled=false;btn.textContent="Parse and validate preview";}
   });
 }
