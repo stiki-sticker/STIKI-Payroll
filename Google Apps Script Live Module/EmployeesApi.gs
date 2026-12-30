@@ -661,6 +661,7 @@ function updateEmployee_(actor, employeeId, data) {
   let accountRowNumber = 0;
   let sessionRevocationWarning = "";
   let previousStatus = "";
+  let shouldRevokeSessions = false;
 
   lock.waitLock(15000);
   try {
@@ -727,11 +728,18 @@ function updateEmployee_(actor, employeeId, data) {
       ? new Date(employee.lastWorkingDay + "T00:00:00") : "");
     setEmployee("Employment_Details_Status", "VERIFIED");
 
-    if (linkedAccount && previousStatus !== employee.status) {
+    if (linkedAccount) {
       const accountStatus = employee.status === "ACTIVE"
         ? APP_CONFIG.ACCOUNT_STATUS.ACTIVE : APP_CONFIG.ACCOUNT_STATUS.INACTIVE;
-      userSheet.getRange(accountRowNumber, userMap.Status + 1).setValue(accountStatus);
-      userSheet.getRange(accountRowNumber, userMap.Updated_At + 1).setValue(now);
+      const existingAccountStatus = normalizeStatus_(linkedAccount.status);
+      if (existingAccountStatus !== accountStatus) {
+        userSheet.getRange(accountRowNumber, userMap.Status + 1).setValue(accountStatus);
+        userSheet.getRange(accountRowNumber, userMap.Updated_At + 1).setValue(now);
+        shouldRevokeSessions = accountStatus !== APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
+      }
+      if (previousStatus !== employee.status && employee.status !== "ACTIVE") {
+        shouldRevokeSessions = true;
+      }
     }
 
     appendAuditLogLocked_(authorizedActor.userId, authorizedActor.role,
@@ -744,7 +752,7 @@ function updateEmployee_(actor, employeeId, data) {
 
     // Revoke sessions while still holding ScriptLock. Failure is a warning,
     // not a reason to undo an already-audited employee/account status change.
-    if (linkedAccount && previousStatus !== employee.status && employee.status !== "ACTIVE") {
+    if (linkedAccount && shouldRevokeSessions) {
       try {
         revokeUserSessionsUnlocked_(linkedAccount.userId);
       } catch (sessionError) {
