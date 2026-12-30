@@ -48,9 +48,25 @@ function callPayrollApi(action, payload = {}) {
           reject(error);
         } else resolve(result);
       })
-      .withFailureHandler(error => reject(new Error(
-        error?.message || "The STIKI server could not complete your request."
-      )))
+      .withFailureHandler(error => {
+        // Preserve the Apps Script failure details for diagnosis. The UI can
+        // still show a safe message, while DevTools receives the full object.
+        const details = {
+          action: String(action || ""),
+          message: error && error.message ? String(error.message) : "",
+          name: error && error.name ? String(error.name) : "",
+          stack: error && error.stack ? String(error.stack) : "",
+          raw: error
+        };
+        console.error("[STIKI API transport failure]", details);
+        const message = details.message ||
+          "Apps Script did not return a successful response. Open DevTools Console for the failure details.";
+        const failure = new Error("STIKI API action '" + details.action + "' failed: " + message);
+        failure.apiTransportError = true;
+        failure.apiAction = details.action;
+        failure.apiDetails = details;
+        reject(failure);
+      })
       .apiRequest(action, payload);
   });
 }
