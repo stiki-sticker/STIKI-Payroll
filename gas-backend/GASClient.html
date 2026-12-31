@@ -497,8 +497,7 @@ async function renderBiometricMappingPage() {
           </div>
           ${active ? `<div class="mapping-row-actions"><button class="secondary-button" type="button" data-mapping-deactivate="${escapeHtml(item.mappingId)}">Deactivate</button></div>` : ""}
         </article>`;
-      }).join("")}</div>`;    } catch (error) {
-      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load mappings.")}</p>`;
+      }).join("")}</div>`;    } catch (error) {      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load mappings.")}</p>`;
     }
   }
   $("biometric-mapping-form").addEventListener("submit", async event => {
@@ -764,17 +763,20 @@ async function renderDeliAttendanceImportPage() {
   }
   function timeOfDayToken(value) {
     if(value===null||value===undefined||text(value)==="")return "";
+    if(typeof value==="string"){
+      const match=text(value).match(/(?:^|\s)([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?(?=$|\s)/);
+      if(!match)return "";
+      const fraction=(match[4]||"").replace(/0+$/,"");
+      return match[1].padStart(2,"0")+":"+match[2]+":"+(match[3]||"00")+(fraction?"."+fraction:"");
+    }
     let milliseconds=NaN;
     if(value instanceof Date&&!isNaN(value.getTime()))milliseconds=((value.getUTCHours()*60+value.getUTCMinutes())*60+value.getUTCSeconds())*1000+value.getUTCMilliseconds();
     else if(typeof value==="number"&&Number.isFinite(value))milliseconds=Math.round((((value%1)+1)%1)*86400000);
-    else {
-      const match=text(value).match(/(?:^|\s)([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d)(?:\.(\d+))?)?(?=$|\s)/);
-      if(match){const fraction=(match[4]||"").slice(0,3).padEnd(3,"0");milliseconds=((Number(match[1])*60+Number(match[2]))*60+Number(match[3]||0))*1000+Number(fraction||0);}
-    }
     if(!Number.isFinite(milliseconds))return "";
     milliseconds=((milliseconds%86400000)+86400000)%86400000;
     const hour=Math.floor(milliseconds/3600000),minute=Math.floor(milliseconds%3600000/60000),second=Math.floor(milliseconds%60000/1000),ms=milliseconds%1000;
-    return String(hour).padStart(2,"0")+":"+String(minute).padStart(2,"0")+":"+String(second).padStart(2,"0")+"."+String(ms).padStart(3,"0");
+    const fraction=String(ms).padStart(3,"0").replace(/0+$/,"");
+    return String(hour).padStart(2,"0")+":"+String(minute).padStart(2,"0")+":"+String(second).padStart(2,"0")+(fraction?"."+fraction:"");
   }
   function compareTimestampOccurrences(left,right) {
     const remaining=new Map();right.forEach(item=>{if(!remaining.has(item.token))remaining.set(item.token,[]);remaining.get(item.token).push(item);});
@@ -997,8 +999,7 @@ async function renderDeliAttendanceImportPage() {
         if(timeCard)ab.forEach(abnormalRow=>[["beforeNoonIn",4],["beforeNoonOut",5],["afterNoonIn",6],["afterNoonOut",7]].forEach(([key,cellIndex])=>{
           const abnormalValue=abnormalRow[key],abnormalToken=timeOfDayToken(abnormalValue),cardValue=timeCard.day.slots[key],cardToken=timeOfDayToken(cardValue);
           if(abnormalToken||cardToken)abnormalTimeCardComparisons.push({field:key,abnormalToken,cardToken,match:!!abnormalToken&&abnormalToken===cardToken,abnormalValue,cardValue,abnormalSource:abnormalRow.source&&abnormalRow.source.cells[cellIndex],timeCardSource:timeCard.day.slotSources[key]});
-        }));
-        if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
+        }));        if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
         if(timeCard&&biometricTimeCardComparison.unmatchedLeft.length)issues.push("Biometric timestamps not found in time-card slots ("+biometricTimeCardComparison.unmatchedLeft.length+")");
         if(timeCard&&biometricTimeCardComparison.unmatchedRight.length)issues.push("Time-card timestamp occurrences not found in biometric punches ("+biometricTimeCardComparison.unmatchedRight.length+")");
         if(abnormalTimeCardComparisons.some(item=>!item.match))issues.push("Abnormal Report time fields differ from corresponding time-card slots ("+abnormalTimeCardComparisons.filter(item=>!item.match).length+")");
