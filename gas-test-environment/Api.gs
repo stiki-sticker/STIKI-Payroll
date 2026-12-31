@@ -212,6 +212,36 @@ function dispatchApiAction_(action, body) {
     return handleAccountApiAction_(action, body);
   }
 
+
+  // Deli attendance import: append-only exception decisions.
+  const attendanceImportExceptionActions = [
+    "listAttendanceImportExceptions",
+    "resolveAttendanceImportException"
+  ];
+  if (attendanceImportExceptionActions.includes(action)) {
+    return handleAttendanceImportExceptionsApiAction_(action, body);
+  }
+
+  // Effective-dated business operating schedule.
+  const businessSettingsActions = [
+    "getBusinessOperatingSchedule",
+    "saveBusinessOperatingSchedule"
+  ];
+  if (businessSettingsActions.includes(action)) {
+    return handleBusinessSettingsApiAction_(action, body);
+  }
+
+  // Holiday reference calendar.
+  const holidaySettingsActions = [
+    "listHolidays",
+    "saveHoliday",
+    "deactivateHoliday",
+    "seedPhilippineHolidayCalendar"
+  ];
+  if (holidaySettingsActions.includes(action)) {
+    return handleHolidaySettingsApiAction_(action, body);
+  }
+
   throw new Error("Action not available.");
 }
 
