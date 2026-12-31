@@ -1030,7 +1030,7 @@ async function renderDeliAttendanceImportPage() {
         const scheduleContextComparison={
           shiftSettingPresent:!!shiftCell,
           shiftSettingRaw:shiftRaw,
-          shiftSettingCell:shiftCell&&shiftCell.cell?shiftCell.cell.cell:"",
+          shiftSettingCell:shiftCell&&shiftCell.cell&&shiftCell.cell.source?shiftCell.cell.source.cell:"",
           hasShiftIndicator,
           schedulePresent:!!schedule,
           scheduleStatus:schedule?String(schedule.status||"").toUpperCase():"",
@@ -1126,7 +1126,7 @@ async function renderDeliAttendanceImportPage() {
             if(r.timeCard)crossNotes.push("STIKI events ↔ time card: "+stikiCard.matched.length+" exact shared, "+stikiCard.unmatchedLeft.length+" STIKI-only");
             if(r.stikiSequenceIssues&&r.stikiSequenceIssues.length)crossNotes.push("STIKI sequence: "+r.stikiSequenceIssues.join("; "));
           }
-          const shiftNote=r.shiftCell?"Shift-setting raw code "+text(r.shiftCell.cell.raw)+" @ "+(r.shiftCell.cell.cell||"cell unavailable")+"; STIKI schedule "+(r.scheduleContextComparison&&r.scheduleContextComparison.schedulePresent?(r.scheduleContextComparison.scheduleStatus+" "+r.scheduleContextComparison.scheduleDayType+" "+(r.scheduleContextComparison.shiftId||"")):"not found")+"; context "+(r.scheduleContextComparison?r.scheduleContextComparison.classification:"not compared"):"No shift-setting cell";
+          const shiftNote=r.shiftCell?"Shift-setting raw code "+text(r.shiftCell.cell.raw)+" @ "+(r.shiftCell.cell.source&&r.shiftCell.cell.source.cell||"cell unavailable")+"; STIKI schedule "+(r.scheduleContextComparison&&r.scheduleContextComparison.schedulePresent?(r.scheduleContextComparison.scheduleStatus+" "+r.scheduleContextComparison.scheduleDayType+" "+(r.scheduleContextComparison.shiftId||"")):"not found")+"; context "+(r.scheduleContextComparison?r.scheduleContextComparison.classification:"not compared"):"No shift-setting cell";
           const statNote=r.stat?"Monthly stats — workdays "+text(r.stat.workdayActual)+", absence "+text(r.stat.absence)+", late "+text(r.stat.lateTimes)+"/"+text(r.stat.lateMinutes)+", early "+text(r.stat.earlyTimes)+"/"+text(r.stat.earlyMinutes):"No matching monthly statistic";
           const stikiNote=r.stiki&&r.stiki.length?"STIKI Daily Time (chronological): "+r.stiki.map(e=>e.eventType+" "+e.eventAt+" ["+(e.source||"source unavailable")+"]").join("; "):"No STIKI Daily Time events";
           const notes=[abnormalNotes,cardNotes,crossNotes.join(" | "),shiftNote,statNote,stikiNote].filter(Boolean).join(" | ")||"—";
