@@ -182,7 +182,9 @@ function dispatchApiAction_(action, body) {
     "getEmployeeFormOptions",
     "createEmployee",
     "getEmployeeForEdit",
-    "updateEmployee"
+    "updateEmployee",
+    "previewEmployeeRoster",
+    "commitEmployeeRoster"
   ];
 
   if (employeeActions.includes(action)) {
