@@ -923,6 +923,12 @@ async function renderDeliAttendanceImportPage() {
         if(!stikiEventIndex.has(key))stikiEventIndex.set(key,[]);
         stikiEventIndex.get(key).push(event);
       });
+      const scheduleIndex=new Map();
+      workSchedules.forEach(entry=>scheduleIndex.set(String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate,entry));
+      const mappingByEmployee=new Map();
+      mappings.filter(m=>String(m.deviceId||"").trim().toUpperCase()===device.toUpperCase()).forEach(m=>{
+        const key=String(m.employeeId||"").toUpperCase();if(!mappingByEmployee.has(key))mappingByEmployee.set(key,[]);mappingByEmployee.get(key).push(m);
+      });
       // Add STIKI-only employee-days to the union. Resolve the employee back to
       // exactly one effective Deli biometric ID where possible; otherwise retain
       // a visible synthetic source key instead of silently dropping the events.
@@ -937,12 +943,6 @@ async function renderDeliAttendanceImportPage() {
         );
         if(candidates.length===1)ensureEvidenceRow(candidates[0].biometricUserId,workDate,candidates[0].employeeName||"");
         else ensureEvidenceRow("STIKI:"+employeeId,workDate,"STIKI employee "+employeeId);
-      });
-      const scheduleIndex=new Map();
-      workSchedules.forEach(entry=>scheduleIndex.set(String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate,entry));
-      const mappingByEmployee=new Map();
-      mappings.filter(m=>String(m.deviceId||"").trim().toUpperCase()===device.toUpperCase()).forEach(m=>{
-        const key=String(m.employeeId||"").toUpperCase();if(!mappingByEmployee.has(key))mappingByEmployee.set(key,[]);mappingByEmployee.get(key).push(m);
       });
       const existingEmployeeDayKeys=new Set();
       records.forEach(r=>{
