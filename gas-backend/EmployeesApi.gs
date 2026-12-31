@@ -176,7 +176,7 @@ function createEmployee_(actor, data) {
     "Employee_ID", "First_Name", "Middle_Name", "Last_Name", "Email",
     "Mobile", "Department_ID", "Position_ID", "Employment_Type",
     "Hire_Date", "Basic_Salary", "Status", "Created_At", "Updated_At",
-    "Employment_Category", "Last_Working_Day"
+    "Employment_Category", "Last_Working_Day", "Employment_Details_Status"
   ]);
 
   let employeeId = "";
@@ -619,7 +619,7 @@ function updateEmployee_(actor, employeeId, data) {
 
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const map = getHeaderMap_(sheet);
-  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Updated_At","Permanently_Deleted_At"]);
+  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Updated_At","Permanently_Deleted_At","Employment_Category","Last_Working_Day","Employment_Details_Status"]);
   const lock = LockService.getScriptLock(); lock.waitLock(10000);
   let rowNumber;
   try {
@@ -874,7 +874,7 @@ function commitEmployeeRoster_(actor, input) {
   requireColumns_(map, [
     "Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile",
     "Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary",
-    "Status","Created_At","Updated_At","Employment_Category","Last_Working_Day"
+    "Status","Created_At","Updated_At","Employment_Category","Last_Working_Day","Employment_Details_Status"
   ]);
 
   const lock = LockService.getScriptLock();
