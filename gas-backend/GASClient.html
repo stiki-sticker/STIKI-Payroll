@@ -899,12 +899,44 @@ async function renderDeliAttendanceImportPage() {
       await yieldToBrowser();
       const abMap=new Map();abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!abMap.has(k))abMap.set(k,[]);abMap.get(k).push(a);});
       const existingKeys=new Set(records.map(r=>r.id+"|"+r.date));
-      abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false,rawCells:[],unmatchedTimes:[],sourceRowMissing:true});existingKeys.add(k);}});
+      const ensureEvidenceRow=(id,date,name="")=>{
+        const normalizedId=String(id||"").trim(),normalizedDate=String(date||"").slice(0,10);
+        if(!normalizedId||!/^\\d{4}-\\d{2}-\\d{2}$/.test(normalizedDate))return null;
+        const key=normalizedId+"|"+normalizedDate;
+        let row=records.find(item=>item.id===normalizedId&&item.date===normalizedDate);
+        if(!row){
+          row={id:normalizedId,name:String(name||""),date:normalizedDate,pairs:[],incomplete:false,unreadable:false,rawCells:[],unmatchedTimes:[],sourceRowMissing:true};
+          records.push(row);existingKeys.add(key);
+        }else if(!row.name&&name)row.name=String(name);
+        return row;
+      };
+      abnormal.forEach(a=>ensureEvidenceRow(a.id,a.date,a.name));
+      // Include every dated time-card row, even when all six slots are blank.
+      // A blank time card is still evidence that the employee/date was represented
+      // in the source workbook and must not disappear behind a missing biometric row.
+      timeCards.forEach(card=>card.days.forEach(day=>ensureEvidenceRow(card.id,day.date,card.name)));
+      // Preserve shift-setting blanks as source context; blank does not mean REST/OFF.
+      shiftSettings.forEach(person=>person.cells.forEach(cell=>ensureEvidenceRow(person.id,cell.date,person.name)));
       const stikiEventIndex=new Map();
       stikiEvents.forEach(event=>{
         const key=String(event.employeeId||"").trim().toUpperCase()+"|"+String(event.workDate||"");
         if(!stikiEventIndex.has(key))stikiEventIndex.set(key,[]);
         stikiEventIndex.get(key).push(event);
+      });
+      // Add STIKI-only employee-days to the union. Resolve the employee back to
+      // exactly one effective Deli biometric ID where possible; otherwise retain
+      // a visible synthetic source key instead of silently dropping the events.
+      stikiEvents.forEach(event=>{
+        const employeeId=String(event.employeeId||"").trim().toUpperCase();
+        const workDate=String(event.workDate||"").slice(0,10);
+        if(!employeeId||!workDate)return;
+        const candidates=(mappingByEmployee.get(employeeId)||[]).filter(m=>
+          String(m.status||"").toUpperCase()==="ACTIVE"&&
+          String(m.effectiveFrom||"").slice(0,10)<=workDate&&
+          (!m.effectiveTo||String(m.effectiveTo).slice(0,10)>=workDate)
+        );
+        if(candidates.length===1)ensureEvidenceRow(candidates[0].biometricUserId,workDate,candidates[0].employeeName||"");
+        else ensureEvidenceRow("STIKI:"+employeeId,workDate,"STIKI employee "+employeeId);
       });
       const scheduleIndex=new Map();
       workSchedules.forEach(entry=>scheduleIndex.set(String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate,entry));
@@ -942,7 +974,7 @@ async function renderDeliAttendanceImportPage() {
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
         const employeeId=mapped?String(mapped.employeeId||"").toUpperCase():"";
         const schedule=employeeId?scheduleIndex.get(employeeId+"|"+r.date):null;
-        if(r.sourceRowMissing)issues.push("No source row in Deli report");
+        if(r.sourceRowMissing)issues.push("No biometric attendance record for this employee-day");
         if(!timeCard)issues.push("No matching employee time-card day");
         if(timeCard&&r.pairs.length&&Object.values(timeCard.day.slots).every(v=>v===null||v===undefined||text(v)===""))issues.push("Biometric punches present but time-card slots are blank");
         if(timeCard&&stat){
