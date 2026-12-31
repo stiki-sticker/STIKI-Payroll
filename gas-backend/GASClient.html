@@ -1006,7 +1006,8 @@ async function renderDeliAttendanceImportPage() {
       await yieldToBrowser();
       const result=await callPayrollApi("listBiometricMappings",{sessionToken:token}),mappings=Array.isArray(result.mappings)?result.mappings:[];
       const businessSettings=await callPayrollApi("getBusinessOperatingSchedule",{sessionToken:token});
-      const operatingSchedule=businessSettings.current&&businessSettings.current.days?businessSettings.current:null;
+      const operatingScheduleHistory=(Array.isArray(businessSettings.history)?businessSettings.history:[]).filter(item=>item&&/^\d{4}-\d{2}-\d{2}$/.test(String(item.effectiveFrom||""))&&item.days).slice().sort((a,b)=>a.effectiveFrom.localeCompare(b.effectiveFrom));
+      const operatingScheduleForDate=date=>{let selected=null;for(const item of operatingScheduleHistory){if(item.effectiveFrom<=date)selected=item;else break;}return selected;} 
       const scheduleResult=await callPayrollApi("listWorkSchedules",{sessionToken:token,fromDate:period.start,toDate:period.end});
       const workSchedules=Array.isArray(scheduleResult.schedules)?scheduleResult.schedules:[];
       const eventEmployeeIds=[...new Set(mappings
@@ -1102,6 +1103,8 @@ async function renderDeliAttendanceImportPage() {
       shiftSettings.forEach(person=>person.cells.forEach(cell=>shiftIndex.set(person.id+"|"+cell.date,{person,cell})));
       const statsIndex=new Map(stats.map(item=>[item.id,item]));
       const rows=records.map(r=>{
+        const operatingSchedule=operatingScheduleForDate(r.date);
+        const hasBiometricPunches=(r.punches||[]).length>0;
         const candidates=mappingIndex.get(device.toUpperCase()+"|"+r.id.toUpperCase())||[];
         const m=candidates.filter(x=>String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"").slice(0,10)<=r.date&&(!x.effectiveTo||String(x.effectiveTo).slice(0,10)>=r.date));
         const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];
@@ -1118,7 +1121,7 @@ async function renderDeliAttendanceImportPage() {
         if(stikiOccurrences.length!==stiki.length)stikiSequenceIssues.push((stiki.length-stikiOccurrences.length)+" STIKI event(s) have unreadable timestamps");
         let priorEventType="";
         const allowedNext={ "":["TIME_IN"],"TIME_IN":["BREAK_START","TIME_OUT"],"BREAK_START":["BREAK_END"],"BREAK_END":["BREAK_START","TIME_OUT"],"TIME_OUT":[] };
-        stiki.forEach((event,index)=>{const eventType=String(event.eventType||"").toUpperCase();if(!allowedNext[priorEventType]||!allowedNext[priorEventType].includes(eventType))stikiSequenceIssues.push("Event "+(index+1)+" "+eventType+" follows "+(priorEventType||"no prior event"));else priorEventType=eventType;});
+        stiki.forEach((event,index)=>{const eventType=String(event.eventType||"").toUpperCase();if(!allowedNext[priorEventType]||!allowedNext[priorEventType].includes(eventType))stikiSequenceIssues.push("Event "+(index+1)+" "+eventType+" follows "+(priorEventType||"no prior event"));priorEventType=eventType;});
         const biometricOccurrences=(r.punches||[]).map(item=>({token:timeOfDayToken(item.value),value:item.value,source:item.source})).filter(item=>item.token);
         const timeCardOccurrences=timeCard?Object.entries(timeCard.day.slots).map(([slot,value])=>({slot,token:timeOfDayToken(value),value,source:timeCard.day.slotSources[slot]})).filter(item=>item.token):[];
         const biometricTimeCardComparison=compareTimestampOccurrences(biometricOccurrences,timeCardOccurrences);
@@ -1179,22 +1182,22 @@ async function renderDeliAttendanceImportPage() {
         }
         if(schedule&&String(schedule.status||"").toUpperCase()==="ACTIVE"){
           const dayType=String(schedule.dayType||"").toUpperCase();
-          if(dayType==="WORK"&&!r.pairs.length)issues.push("No punches on scheduled workday");
-          if((dayType==="REST"||dayType==="OFF")&&r.pairs.length)issues.push("Punches on scheduled rest/off day");
-          if(dayType==="WORK"&&r.pairs.length&&schedule.shift){
+          if(dayType==="WORK"&&!hasBiometricPunches)issues.push("No punches on scheduled workday");
+          if((dayType==="REST"||dayType==="OFF")&&hasBiometricPunches)issues.push("Punches on scheduled rest/off day");
+          if(dayType==="WORK"&&hasBiometricPunches&&schedule.shift){
             const toMinutes=value=>{const parts=String(value||"").split(":").map(Number);return parts.length>=2?parts[0]*60+parts[1]:NaN;};
             const startAt=toMinutes(schedule.shift.startTime),endAt=toMinutes(schedule.shift.endTime);
             const punchTimes=r.pairs.flatMap(pair=>[pair.in,pair.out]).map(toMinutes);
             if(Number.isFinite(startAt)&&Number.isFinite(endAt)&&punchTimes.some(value=>Number.isFinite(value)&&(startAt<=endAt?(value<startAt||value>endAt):(value<startAt&&value>endAt))))issues.push("Punch outside assigned shift hours");
           }
-        }else if(!r.pairs.length&&mapped){issues.push("Employee schedule not configured");}
+        }else if(mapped){issues.push("Employee schedule not configured");}
         if(operatingSchedule){
           const dayKey=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"][new Date(r.date+"T00:00:00Z").getUTCDay()];
           const businessDay=operatingSchedule.days[dayKey];
           if(businessDay){
-            if(!businessDay.open&&r.pairs.length)issues.push("Punches on business-closed day");
-            else if(!businessDay.open&&!r.pairs.length)issues.push("Business closed");
-            else if(businessDay.open&&r.pairs.length){
+            if(!businessDay.open&&hasBiometricPunches)issues.push("Punches on business-closed day");
+            else if(!businessDay.open&&!hasBiometricPunches)issues.push("Business closed");
+            else if(businessDay.open&&hasBiometricPunches){
               const toMinutes=value=>{const parts=String(value||"").split(":").map(Number);return parts.length>=2?parts[0]*60+parts[1]:NaN;};
               const openAt=toMinutes(businessDay.openTime),closeAt=toMinutes(businessDay.closeTime);
               const punchTimes=r.pairs.flatMap(pair=>[pair.in,pair.out]).map(toMinutes);
@@ -1209,7 +1212,7 @@ async function renderDeliAttendanceImportPage() {
       const mappedCount=new Set(rows.filter(r=>r.mapped).map(r=>r.id+"|"+r.date)).size,issueCount=rows.reduce((n,r)=>n+r.issues.length,0);
       $id("deli-period").textContent=period.start+" to "+period.end;
       $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
-      $id("deli-source-summary").textContent=records.length+" employee-day preview rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+timeCards.length+" employee time cards; "+shiftSettings.length+" shift-setting employee rows; "+stikiEvents.length+" STIKI Daily Time events; "+mappings.length+" mappings checked; "+workSchedules.length+" employee schedule rows checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; business-hour flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Employee shift checks require an active dated schedule. Monthly totals are reconciliation-only.";
+      $id("deli-source-summary").textContent=records.length+" employee-day preview rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+timeCards.length+" employee time cards; "+shiftSettings.length+" shift-setting employee rows; "+stikiEvents.length+" STIKI Daily Time events; "+mappings.length+" mappings checked; "+workSchedules.length+" employee schedule rows checked. "+(operatingScheduleHistory.length?"Business operating schedule history loaded ("+operatingScheduleHistory.length+" effective-dated records); each date uses its applicable schedule and business-hour flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Employee shift checks require an active dated schedule. Monthly totals are reconciliation-only.";
       const body=$id("deli-body");body.innerHTML="";
       const previewKeyFor=async r=>{
         const source=canonicalJson({
@@ -1218,7 +1221,7 @@ async function renderDeliAttendanceImportPage() {
           abnormal:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,
           stiki:r.stiki||[],stikiOccurrences:r.stikiOccurrences||[],
           scheduleContext:r.scheduleContextComparison||null,
-          configuration:{mappings,workSchedules,operatingSchedule,businessSettings:businessSettings.current||null},
+          configuration:{mappings,workSchedules,operatingScheduleHistory,businessSettingsHistory:operatingScheduleHistory},
           comparisons:{biometricTimeCard:r.biometricTimeCardComparison||null,
             abnormalTimeCard:r.abnormalTimeCardComparisons||[],stikiSequenceIssues:r.stikiSequenceIssues||[],
             stikiBiometric:r.stikiBiometricComparison||null,stikiTimeCard:r.stikiTimeCardComparison||null},
@@ -1229,7 +1232,7 @@ async function renderDeliAttendanceImportPage() {
         return key;
       };
       const legacyPreviewKeyFor=r=>{
-        const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,stiki:r.stiki||[],configuration:{mappings,workSchedules,operatingSchedule,businessSettings:businessSettings.current||null},issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});
+        const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,stiki:r.stiki||[],configuration:{mappings,workSchedules,operatingScheduleHistory,businessSettingsHistory:operatingScheduleHistory},issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});
         let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);
         return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);
       };
