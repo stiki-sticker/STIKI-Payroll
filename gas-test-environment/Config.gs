@@ -14,8 +14,17 @@ const APP_CONFIG = Object.freeze({
     LOCKED: "LOCKED"
   }),
 
-  // Employment classification is distinct from employment type and status.
-  EMPLOYMENT_CATEGORIES: Object.freeze(["TRAINEE","PROBATIONARY","REGULAR","CASUAL","PROJECT_BASED","INTERN_OJT","CONSULTANT","OTHER"]),
+  // Employment classification is separate from Employment_Type and Status.
+  EMPLOYMENT_CATEGORIES: Object.freeze([
+    "TRAINEE",
+    "PROBATIONARY",
+    "REGULAR",
+    "CASUAL",
+    "PROJECT_BASED",
+    "INTERN_OJT",
+    "CONSULTANT",
+    "OTHER"
+  ]),
 
   AUTH: Object.freeze({
     SESSION_HOURS: 8,

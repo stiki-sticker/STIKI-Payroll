@@ -5,8 +5,6 @@
  * values, Attendance_Events, daily attendance, or payroll records.
  */
 
-const ATTENDANCE_IMPORT_EXCEPTION_EVIDENCE_MAX_CHARS_ = 20000;
-
 const ATTENDANCE_IMPORT_EXCEPTION_HEADERS_ = [
   "Resolution_ID", "Preview_Key", "Device_ID", "Biometric_User_ID",
   "Employee_ID", "Work_Date", "Exception_Code", "Classification",
@@ -90,18 +88,9 @@ function resolveAttendanceImportException_(actor, body) {
   if (!exceptionCode || exceptionCode.length > 500) throw new Error("Exception description is required.");
   if (!allowed.includes(classification)) throw new Error("Select a supported exception classification.");
   if (!reason || reason.length > 1000) throw new Error("Enter a reason of 1–1,000 characters.");
-  let evidence;
-  try {
-    evidence = body.sourceEvidence && typeof body.sourceEvidence === "object"
-      ? JSON.stringify(body.sourceEvidence) : "{}";
-  } catch (error) {
-    throw new Error("Source evidence could not be serialized safely.");
-  }
-  if (typeof evidence !== "string") throw new Error("Source evidence must be a JSON object.");
-  if (evidence.length > ATTENDANCE_IMPORT_EXCEPTION_EVIDENCE_MAX_CHARS_) {
-    throw new Error("Source evidence exceeds the " +
-      ATTENDANCE_IMPORT_EXCEPTION_EVIDENCE_MAX_CHARS_ + "-character storage limit.");
-  }
+  const evidence = body.sourceEvidence && typeof body.sourceEvidence === "object"
+    ? JSON.stringify(body.sourceEvidence) : "{}";
+  if (evidence.length > 20000) throw new Error("Source evidence is too large to store.");
 
   const target = getAttendanceImportExceptionSheet_(true);
   const { sheet, map } = target;

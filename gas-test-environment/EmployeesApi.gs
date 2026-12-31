@@ -44,20 +44,16 @@ function handleEmployeeApiAction_(action, body) {
     return updateEmployee_(actor, body.employeeId, body.employee || {});
   }
 
-  // Roster import is a two-step workflow: preview is read-only; commit
-  // requires server-side edit permission and an explicit confirmation flag.
   if (action === "previewEmployeeRoster") {
     requireEmployeeEditPermission_(authenticatedUser);
-    return previewEmployeeRoster_(body.employees);
+    return previewEmployeeRoster_(body.employees || []);
   }
 
   if (action === "commitEmployeeRoster") {
     requireEmployeeEditPermission_(authenticatedUser);
-    if (body.confirm !== true) {
-      throw new Error("Explicit confirmation is required before importing the employee roster.");
-    }
     const actor = buildActorContext_(authenticatedUser);
-    return commitEmployeeRoster_(actor, body.employees);
+    if (body.confirm !== true) throw new Error("Explicit roster import confirmation is required.");
+    return commitEmployeeRoster_(actor, body.employees || []);
   }
 
   throw new Error("Employee action not available.");
@@ -73,7 +69,8 @@ function getEmployeeFormOptions_() {
     ok: true,
     departments: departments,
     positions: positions,
-    employmentTypes: ["FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL"]
+    employmentTypes: ["FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL"],
+    employmentCategories: APP_CONFIG.EMPLOYMENT_CATEGORIES.slice()
   };
 }
 
@@ -139,6 +136,7 @@ function createEmployee_(actor, data) {
     departmentId: employeeDirectoryText_(data.departmentId),
     positionId: employeeDirectoryText_(data.positionId),
     employmentType: employeeDirectoryText_(data.employmentType).toUpperCase(),
+    employmentCategory: employeeDirectoryText_(data.employmentCategory).toUpperCase(),
     hireDate: employeeDirectoryText_(data.hireDate),
     basicSalary: data.basicSalary === "" || data.basicSalary === null || data.basicSalary === undefined
       ? "" : Number(data.basicSalary)
@@ -159,6 +157,10 @@ function createEmployee_(actor, data) {
   if (!["FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL"].includes(employee.employmentType)) {
     throw new Error("Select a valid employment type.");
   }
+  if (employee.employmentCategory &&
+      !APP_CONFIG.EMPLOYMENT_CATEGORIES.includes(employee.employmentCategory)) {
+    throw new Error("Select a valid employment category.");
+  }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) ||
       isNaN(new Date(employee.hireDate + "T00:00:00").getTime())) {
     throw new Error("Enter a valid hire date.");
@@ -173,7 +175,8 @@ function createEmployee_(actor, data) {
   requireColumns_(map, [
     "Employee_ID", "First_Name", "Middle_Name", "Last_Name", "Email",
     "Mobile", "Department_ID", "Position_ID", "Employment_Type",
-    "Hire_Date", "Basic_Salary", "Status", "Created_At", "Updated_At"
+    "Hire_Date", "Basic_Salary", "Status", "Created_At", "Updated_At",
+    "Employment_Category", "Last_Working_Day"
   ]);
 
   let employeeId = "";
@@ -205,6 +208,9 @@ function createEmployee_(actor, data) {
     row[map.Department_ID] = employee.departmentId;
     row[map.Position_ID] = employee.positionId;
     row[map.Employment_Type] = employee.employmentType;
+    row[map.Employment_Category] = employee.employmentCategory;
+    row[map.Last_Working_Day] = "";
+    if (map.Employment_Details_Status !== undefined) row[map.Employment_Details_Status] = "VERIFIED";
     row[map.Hire_Date] = new Date(employee.hireDate + "T00:00:00");
     row[map.Basic_Salary] = employee.basicSalary;
     row[map.Status] = APP_CONFIG.ACCOUNT_STATUS.ACTIVE;
@@ -368,7 +374,14 @@ function listEmployees_() {
       positionId: positionId,
       positionTitle: positions[positionId] || "",
       employmentType: employeeDirectoryText_(row[employeeMap.Employment_Type]),
+      employmentCategory: employeeMap.Employment_Category !== undefined
+        ? employeeDirectoryText_(row[employeeMap.Employment_Category]) : "",
+      employmentDetailsStatus: employeeMap.Employment_Details_Status !== undefined
+        ? employeeDirectoryText_(row[employeeMap.Employment_Details_Status])
+        : (employeeDirectoryText_(row[employeeMap.Employment_Type]) && employeeDirectoryDate_(row[employeeMap.Hire_Date]) ? "VERIFIED" : "PENDING_VERIFICATION"),
       hireDate: employeeDirectoryDate_(row[employeeMap.Hire_Date]),
+      lastWorkingDay: employeeMap.Last_Working_Day !== undefined
+        ? employeeDirectoryDate_(row[employeeMap.Last_Working_Day]) : "",
       status: row[employeeMap.Permanently_Deleted_At] ? "PERMANENTLY_DELETED" : normalizeStatus_(row[employeeMap.Status])
     });
   }
@@ -563,7 +576,9 @@ function updateEmployee_(actor, employeeId, data) {
     mobile: employeeDirectoryText_(data.mobile), departmentId: employeeDirectoryText_(data.departmentId),
     positionId: employeeDirectoryText_(data.positionId), employmentType: employeeDirectoryText_(data.employmentType).toUpperCase(),
     hireDate: employeeDirectoryText_(data.hireDate), basicSalary: data.basicSalary === "" || data.basicSalary == null ? "" : Number(data.basicSalary),
-    status: employeeDirectoryText_(data.status).toUpperCase()
+    status: employeeDirectoryText_(data.status).toUpperCase(),
+    employmentCategory: employeeDirectoryText_(data.employmentCategory).toUpperCase(),
+    lastWorkingDay: employeeDirectoryText_(data.lastWorkingDay)
   };
   if (!employee.firstName || !employee.lastName) throw new Error("First name and last name are required.");
   if (employee.firstName.length > 100 || employee.middleName.length > 100 || employee.lastName.length > 100) throw new Error("Name fields must be 100 characters or fewer.");
@@ -573,6 +588,19 @@ function updateEmployee_(actor, employeeId, data) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(employee.hireDate) || isNaN(new Date(employee.hireDate + "T00:00:00").getTime())) throw new Error("Enter a valid hire date.");
   if (employee.basicSalary !== "" && (!Number.isFinite(employee.basicSalary) || employee.basicSalary < 0)) throw new Error("Basic salary must be a valid non-negative amount.");
   if (![ "ACTIVE", "INACTIVE" ].includes(employee.status)) throw new Error("Select a valid employee status.");
+  if (employee.employmentCategory &&
+      !APP_CONFIG.EMPLOYMENT_CATEGORIES.includes(employee.employmentCategory)) {
+    throw new Error("Select a valid employment category.");
+  }
+  if (employee.lastWorkingDay && !employeeRosterIsValidDate_(employee.lastWorkingDay)) {
+    throw new Error("Enter a valid last working day.");
+  }
+  if (employee.status === "ACTIVE" && employee.lastWorkingDay) {
+    throw new Error("An active employee cannot have a last working day.");
+  }
+  if (employee.lastWorkingDay && employee.hireDate && employee.lastWorkingDay < employee.hireDate) {
+    throw new Error("Last working day cannot be earlier than the hire date.");
+  }
 
   // The Edit Profile status field must use the same lifecycle path as the
   // directory actions so linked account access cannot become out of sync.
@@ -619,6 +647,9 @@ function updateEmployee_(actor, employeeId, data) {
     set("Email",employee.email); set("Mobile",employee.mobile); set("Department_ID",employee.departmentId); set("Position_ID",employee.positionId);
     set("Employment_Type",employee.employmentType); set("Hire_Date",new Date(employee.hireDate+"T00:00:00"));
     set("Basic_Salary",employee.basicSalary); set("Status",employee.status); set("Updated_At",new Date());
+    if (map.Employment_Category !== undefined) set("Employment_Category",employee.employmentCategory);
+    if (map.Last_Working_Day !== undefined) set("Last_Working_Day",employee.lastWorkingDay ? new Date(employee.lastWorkingDay+"T00:00:00") : "");
+    if (map.Employment_Details_Status !== undefined) set("Employment_Details_Status", employee.employmentType && employee.hireDate ? "VERIFIED" : "PENDING_VERIFICATION");
   } finally { lock.releaseLock(); }
   writeAuditLog_(currentActor.userId,currentActor.role,"UPDATE_EMPLOYEE","EMPLOYEE",id,{departmentId:employee.departmentId,positionId:employee.positionId});
   return {ok:true,employeeId:id,message:"Employee record updated successfully."};
@@ -640,7 +671,7 @@ function getEmployeeForEdit_(employeeId) {
     if (row[map.Permanently_Deleted_At]) {
       throw new Error("This employee was permanently deleted and cannot be edited or restored.");
     }
-    found={employeeId:id,firstName:employeeDirectoryText_(row[map.First_Name]),middleName:employeeDirectoryText_(row[map.Middle_Name]),lastName:employeeDirectoryText_(row[map.Last_Name]),email:employeeDirectoryText_(row[map.Email]),mobile:employeeDirectoryText_(row[map.Mobile]),departmentId:employeeDirectoryText_(row[map.Department_ID]),positionId:employeeDirectoryText_(row[map.Position_ID]),employmentType:employeeDirectoryText_(row[map.Employment_Type]),hireDate:employeeDirectoryDate_(row[map.Hire_Date]),basicSalary:row[map.Basic_Salary] === "" ? "" : row[map.Basic_Salary],status:normalizeStatus_(row[map.Status])};
+    found={employeeId:id,firstName:employeeDirectoryText_(row[map.First_Name]),middleName:employeeDirectoryText_(row[map.Middle_Name]),lastName:employeeDirectoryText_(row[map.Last_Name]),email:employeeDirectoryText_(row[map.Email]),mobile:employeeDirectoryText_(row[map.Mobile]),departmentId:employeeDirectoryText_(row[map.Department_ID]),positionId:employeeDirectoryText_(row[map.Position_ID]),employmentType:employeeDirectoryText_(row[map.Employment_Type]),employmentCategory:map.Employment_Category !== undefined ? employeeDirectoryText_(row[map.Employment_Category]) : "",hireDate:employeeDirectoryDate_(row[map.Hire_Date]),lastWorkingDay:map.Last_Working_Day !== undefined ? employeeDirectoryDate_(row[map.Last_Working_Day]) : "",basicSalary:row[map.Basic_Salary] === "" ? "" : row[map.Basic_Salary],status:normalizeStatus_(row[map.Status])};
   }
   if (!found) throw new Error("Employee record not found.");
   return {ok:true,employee:found};

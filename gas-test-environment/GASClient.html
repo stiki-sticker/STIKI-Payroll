@@ -1,0 +1,1362 @@
+<script type="module">
+/**
+ * STIKI Payroll - Browser Client
+ * Firebase identity + Apps Script sessions and authorization.
+ * All privileged actions are independently authorized by Apps Script.
+ */
+import { initializeApp } from "https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js";
+import {
+  getAuth, onAuthStateChanged, signInWithEmailAndPassword, signOut,
+  sendPasswordResetEmail, sendEmailVerification, reload
+} from "https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js";
+
+/* FIREBASE */
+const firebaseConfig = {
+  apiKey: "AIzaSyB9hhxwRPF7XTdIlcWxts32lBs13d8lYXs",
+  authDomain: "stiki-payroll.firebaseapp.com",
+  projectId: "stiki-payroll",
+  storageBucket: "stiki-payroll.firebasestorage.app",
+  messagingSenderId: "328093724383",
+  appId: "1:328093724383:web:772bf447e82cd97bac036a",
+  measurementId: "G-S02967647P"
+};
+const firebaseApp = initializeApp(firebaseConfig);
+const auth = getAuth(firebaseApp);
+
+/* DOM + API */
+const $ = id => document.getElementById(id);
+const form = $("login-form");
+const emailInput = $("email");
+const passwordInput = $("password");
+const signInButton = $("sign-in-button");
+const forgotButton = $("forgot-password");
+const message = $("auth-message");
+const loginView = $("login-view");
+const dashboardView = $("dashboard-view");
+
+function callPayrollApi(action, payload = {}) {
+  return new Promise((resolve, reject) => {
+    if (typeof google === "undefined" || !google.script || !google.script.run) {
+      reject(new Error("STIKI cannot connect to Apps Script. Open the application using its Apps Script web app URL."));
+      return;
+    }
+    google.script.run
+      .withSuccessHandler(result => {
+        if (!result || result.ok !== true) {
+          const error = new Error(result?.error || "Payroll authorization failed.");
+          error.apiError = true;
+          reject(error);
+        } else resolve(result);
+      })
+      .withFailureHandler(error => {
+        // Preserve the Apps Script failure details for diagnosis. The UI can
+        // still show a safe message, while DevTools receives the full object.
+        const details = {
+          action: String(action || ""),
+          message: error && error.message ? String(error.message) : "",
+          name: error && error.name ? String(error.name) : "",
+          stack: error && error.stack ? String(error.stack) : "",
+          raw: error
+        };
+        console.error("[STIKI API transport failure]", details);
+        const message = details.message ||
+          "Apps Script did not return a successful response. Open DevTools Console for the failure details.";
+        const failure = new Error("STIKI API action '" + details.action + "' failed: " + message);
+        failure.apiTransportError = true;
+        failure.apiAction = details.action;
+        failure.apiDetails = details;
+        reject(failure);
+      })
+      .apiRequest(action, payload);
+  });
+}
+
+/* HELPERS */
+function showMessage(text, type = "") {
+  if (!message) return;
+  message.textContent = text;
+  message.className = "auth-message" + (type ? " " + type : "");
+  message.hidden = false;
+}
+function friendlyAuthError(error) {
+  const messages = {
+    "auth/invalid-email": "Please enter a valid email address.",
+    "auth/invalid-credential": "The email or password is incorrect.",
+    "auth/user-disabled": "This account is disabled. Please contact STIKI HR.",
+    "auth/too-many-requests": "Too many attempts. Please wait and try again later.",
+    "auth/network-request-failed": "Network error. Check your internet connection.",
+    "auth/email-already-in-use": "This email address is already registered.",
+    "auth/weak-password": "The password does not meet the required length."
+  };
+  return messages[error?.code] || "We couldn't complete that request. Please try again or contact STIKI HR.";
+}
+function roleOf(user) {
+  return String(user?.role || user?.Role || "").trim().toUpperCase();
+}
+function displayName(user, firebaseUser) {
+  return user?.name || user?.fullName || user?.Full_Name || user?.employeeName ||
+    user?.email || user?.Email || firebaseUser?.displayName || firebaseUser?.email || "STIKI user";
+}
+function initials(name) {
+  return String(name).trim().split(/\s+/).slice(0, 2)
+    .map(part => part[0]?.toUpperCase() || "").join("") || "S";
+}
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, char => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  })[char]);
+}
+function readSession() {
+  try {
+    return {
+      token: sessionStorage.getItem("stiki.session.token"),
+      expiresAt: sessionStorage.getItem("stiki.session.expiresAt"),
+      user: JSON.parse(sessionStorage.getItem("stiki.session.user") || "null")
+    };
+  } catch (_) { return { token: null, expiresAt: null, user: null }; }
+}
+function saveSession(session) {
+  sessionStorage.setItem("stiki.session.token", session.token);
+  sessionStorage.setItem("stiki.session.expiresAt", session.expiresAt || "");
+  sessionStorage.setItem("stiki.session.user", JSON.stringify(session.user || {}));
+}
+function clearSession() {
+  ["stiki.session.token", "stiki.session.expiresAt", "stiki.session.user"]
+    .forEach(key => sessionStorage.removeItem(key));
+}
+async function authenticateWithPayroll(firebaseUser) {
+  const idToken = await firebaseUser.getIdToken();
+  try {
+    return await callPayrollApi("firebaseLogin", { idToken });
+  } catch (error) {
+    if (error.apiError && error.message === "STIKI account authorization is unavailable.") {
+      return callPayrollApi("developerBootstrap", { idToken });
+    }
+    throw error;
+  }
+}
+function validatePayrollSession(token) {
+  return callPayrollApi("validateSession", { sessionToken: token });
+}
+
+/* NAVIGATION */
+const menuItems = [
+  { id:"overview", label:"Overview", icon:"▦", group:"WORKSPACE", roles:["DEVELOPER","ADMIN","EMPLOYEE"] },
+  { id:"employees", label:"Employees", icon:"♙", group:"PEOPLE", roles:["DEVELOPER","ADMIN"] },
+  { id:"attendance", label:"Attendance", icon:"◷", group:"PEOPLE", roles:["DEVELOPER","ADMIN","EMPLOYEE"] },
+  { id:"shifts", label:"Shifts & scheduling", icon:"▤", group:"PEOPLE", roles:["DEVELOPER","ADMIN","EMPLOYEE"] },
+  { id:"biometric-mapping", label:"Biometric Device Mapping", icon:"▦", group:"PEOPLE", roles:["DEVELOPER","ADMIN"] },
+  { id:"deli-import", label:"Deli Attendance Import", icon:"⇧", group:"PEOPLE", roles:["DEVELOPER","ADMIN"] },
+  { id:"payroll", label:"Payroll", icon:"₱", group:"PAY & REPORTS", roles:["DEVELOPER","ADMIN"] },
+  { id:"payslips", label:"My payslips", icon:"▧", group:"PAY & REPORTS", roles:["EMPLOYEE"] },
+  { id:"reports", label:"Reports & analytics", icon:"▥", group:"PAY & REPORTS", roles:["DEVELOPER","ADMIN"] },
+  { id:"accounts", label:"User accounts", icon:"♧", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
+  { id:"audit", label:"Audit logs", icon:"☷", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
+  { id:"settings", label:"System settings", icon:"⚙", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
+  { id:"business-settings", label:"Business Settings", icon:"▣", group:"ADMINISTRATION", roles:["DEVELOPER","ADMIN"] },
+  { id:"profile", label:"My profile", icon:"◎", group:"PERSONAL", roles:["DEVELOPER","ADMIN","EMPLOYEE"] }
+];
+const pageCopy = {
+  overview:["Overview","Your STIKI workspace at a glance."],
+  employees:["Employees","Manage employee records and team information."],
+  attendance:["Attendance","Review attendance records and working hours."],
+  shifts:["Shifts & scheduling","View schedules and organize shift coverage."],
+  "biometric-mapping":["Biometric Device Mapping","Link external biometric IDs to STIKI employee records."],
+  "deli-import":["Deli Attendance Import","Preview and validate Deli biometric attendance reports before import."],
+  payroll:["Payroll","Manage payroll periods and pay processing."],
+  payslips:["My payslips","View your personal pay statements."],
+  reports:["Reports & analytics","Explore workforce and payroll summaries."],
+  accounts:["User accounts","Manage access and account status."],
+  audit:["Audit logs","Review recorded system activity."],
+  settings:["System settings","Configure STIKI Payroll workspace settings."],
+  "business-settings":["Business Settings","Configure business operating days and hours used as attendance review references."],
+  profile:["My profile","View your personal account information."]
+};
+let activeUser = null;
+let activeFirebaseUser = null;
+let activePage = "overview";
+
+function renderNavigation(role) {
+  const nav = $("sidebar-nav");
+  const visible = menuItems.filter(item => item.roles.includes(role));
+  const groups = [...new Set(visible.map(item => item.group))];
+  nav.innerHTML = groups.map(group => {
+    const links = visible.filter(item => item.group === group).map(item =>
+      `<button class="nav-link${item.id === activePage ? " active" : ""}" type="button" data-page="${item.id}">
+        <span class="nav-icon" aria-hidden="true">${item.icon}</span><span>${escapeHtml(item.label)}</span>
+      </button>`).join("");
+    return `<div class="nav-group"><p class="nav-label">${escapeHtml(group)}</p>${links}</div>`;
+  }).join("");
+}
+
+/* USER ACCOUNTS */
+async function renderAccountsPage() {
+  const token = readSession().token;
+  const role = roleOf(activeUser);
+  const roleOptions = role === "DEVELOPER"
+    ? '<option value="EMPLOYEE">Employee</option><option value="ADMIN">Administrator</option>'
+    : '<option value="EMPLOYEE">Employee</option>';
+  $("page-content").innerHTML = `
+    <section class="content-card">
+      <h2>Create user account</h2><p>Link an existing employee to a Firebase sign-in identity.</p>
+      <form id="create-account-form" class="account-create-form">
+        <label for="account-employee-id">Employee ID</label>
+        <input id="account-employee-id" name="employeeId" required placeholder="Existing Employee ID">
+        <label for="account-role">Access role</label><select id="account-role">${roleOptions}</select>
+        <button class="primary-button" type="submit">Create account and send setup emails</button>
+        <p class="form-help">The employee must exist, be active, and have a valid email address.</p>
+      </form><p id="account-action-message" class="auth-message" role="status" hidden></p>
+    </section>
+    <section class="content-card">
+      <div class="section-heading"><div><h2>Existing accounts</h2><p>Account access is enforced by the backend.</p></div>
+      <button class="secondary-button" id="refresh-accounts" type="button">Refresh</button></div>
+      <div id="accounts-list">Loading accounts…</div>
+    </section>`;
+  async function loadAccounts() {
+    const list = $("accounts-list");
+    list.textContent = "Loading accounts…";
+    try {
+      const result = await callPayrollApi("listUserAccounts", { sessionToken: token });
+      const accounts = Array.isArray(result.accounts) ? result.accounts : [];
+      if (!accounts.length) { list.textContent = "No accounts are available for your access level."; return; }
+      list.innerHTML = `<div class="account-list">${accounts.map(account => {
+        const status = String(account.status || "").toUpperCase();
+        const own = account.userId === activeUser?.userId;
+        const actions = own ? "" : `<div class="account-actions">
+          <button class="secondary-button" type="button" data-account-action="reset" data-user-id="${escapeHtml(account.userId)}">Send password reset</button>
+          <button class="secondary-button" type="button" data-account-action="status" data-status="${status === "ACTIVE" ? "INACTIVE" : "ACTIVE"}" data-user-id="${escapeHtml(account.userId)}">${status === "ACTIVE" ? "Deactivate" : "Activate"}</button>
+        </div>`;
+        return `<article class="account-row"><div class="account-main">
+          <strong>${escapeHtml(account.employeeId || "No employee ID")}</strong>
+          <span>${escapeHtml(account.role || "UNKNOWN")} · ${escapeHtml(status || "UNKNOWN")}</span>
+          <small>Created: ${escapeHtml(account.createdAt || "—")} · Last login: ${escapeHtml(account.lastLoginAt || "—")}</small>
+        </div>${actions}</article>`;
+      }).join("")}</div>`;
+    } catch (error) {
+      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load accounts.")}</p>`;
+    }
+  }
+  $("create-account-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = event.currentTarget.querySelector('button[type="submit"]');
+    const note = $("account-action-message");
+    button.disabled = true; button.textContent = "Creating account…"; note.hidden = true;
+    try {
+      const result = await callPayrollApi("createUserAccount", {
+        sessionToken: token,
+        employeeId: $("account-employee-id").value.trim(),
+        role: $("account-role").value
+      });
+      note.textContent = "Account created. Firebase verification and password-setup emails were sent to " + result.email + ".";
+      note.className = "auth-message success"; note.hidden = false;
+      event.currentTarget.reset(); await loadAccounts();
+    } catch (error) {
+      note.textContent = error.message || "Account creation failed.";
+      note.className = "auth-message error"; note.hidden = false;
+    } finally { button.disabled = false; button.textContent = "Create account and send setup emails"; }
+  });
+  $("refresh-accounts").addEventListener("click", loadAccounts);
+  await loadAccounts();
+}
+
+
+/* EMPLOYEE DIRECTORY + SAFE ROSTER IMPORT */
+function parseRosterCsv_(text) {
+  const source = String(text || "").replace(/^\uFEFF/, "");
+  const rows = []; let row = [], field = "", quoted = false;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i], next = source[i + 1];
+    if (quoted) {
+      if (ch === '"' && next === '"') { field += '"'; i++; }
+      else if (ch === '"') quoted = false;
+      else field += ch;
+    } else if (ch === '"') quoted = true;
+    else if (ch === ",") { row.push(field); field = ""; }
+    else if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && next === "\n") i++;
+      row.push(field); field = "";
+      if (row.some(v => String(v).trim())) rows.push(row);
+      row = [];
+    } else field += ch;
+  }
+  if (quoted) throw new Error("The CSV contains an unclosed quoted field.");
+  row.push(field);
+  if (row.some(v => String(v).trim())) rows.push(row);
+  if (rows.length < 2) throw new Error("Paste a header row and at least one employee row.");
+  const headers = rows.shift().map(v => String(v).trim());
+  const required = ["employeeId","firstName","lastName","departmentId","positionId"];
+  const missing = required.filter(v => !headers.includes(v));
+  if (missing.length) throw new Error("Missing required CSV columns: " + missing.join(", "));
+  return rows.map(values => {
+    const item = {};
+    headers.forEach((header, i) => item[header] = String(values[i] ?? "").trim());
+    if (item.basicSalary !== "") {
+      const amount = Number(item.basicSalary);
+      if (Number.isFinite(amount)) item.basicSalary = amount;
+    }
+    if (!item.status) item.status = "ACTIVE";
+    return item;
+  });
+}
+function employeeStatusClass_(status) {
+  const value = String(status || "").toUpperCase();
+  return value === "ACTIVE" ? "is-active" : value === "INACTIVE" ? "is-inactive" : "";
+}
+async function renderEmployeesPage() {
+  const token = readSession().token, page = $("page-content");
+  page.innerHTML = `
+    <style>
+      .employee-toolbar{display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+      .employee-search{max-width:360px;width:100%}.employee-table-wrap,.roster-preview{overflow-x:auto}
+      .employee-table,.roster-preview table{width:100%;border-collapse:collapse;min-width:760px}
+      .employee-table th,.employee-table td,.roster-preview th,.roster-preview td{padding:10px;border-bottom:1px solid #e7ebf2;text-align:left;font-size:12px;vertical-align:top}
+      .employee-table th,.roster-preview th{background:#f8fafc;color:#64748b}
+      .employee-table td strong{display:block}.employee-table td small{display:block;color:#64748b}
+      .employee-status{display:inline-block;border-radius:20px;padding:4px 9px;font-size:11px;font-weight:700;background:#eef2f7;color:#475569}
+      .employee-status.is-active{background:#e7f7ee;color:#167342}.employee-status.is-inactive{background:#fff1e8;color:#a34a12}
+      .roster-help{font-size:13px;color:#64748b;line-height:1.55}.roster-textarea{width:100%;min-height:190px;font:12px/1.55 ui-monospace,monospace}
+      .roster-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:14px}
+      .roster-errors{color:#b42318;min-width:180px}.roster-confirm{display:flex;gap:9px;align-items:flex-start;font-size:13px;color:#475569;margin-top:14px}
+      .employee-metrics{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.employee-metric{padding:9px 12px;background:#f5f7fb;border-radius:9px;font-size:13px}
+    </style>
+    <section class="content-card">
+      <div class="employee-toolbar"><div><h2>Employee directory</h2><p>Approved employee profile fields. Payroll and contact details are not displayed.</p></div>
+      <button class="secondary-button" id="refresh-employees" type="button">Refresh</button></div>
+      <div class="employee-toolbar" style="margin:14px 0"><input class="employee-search" id="employee-search" type="search" placeholder="Search name, ID, department or position"><span id="employee-count" class="muted-copy">Loading…</span></div>
+      <div id="employee-directory-list" class="employee-table-wrap">Loading employees…</div>
+    </section>
+    <section class="content-card" id="roster-import-card">
+      <h2>Import employee roster</h2><p>Validate a CSV roster before writing employee records.</p>
+      <p class="roster-help">Required columns: employeeId, firstName, lastName, departmentId, positionId. Optional fields can be blank. Dates use YYYY-MM-DD. Status defaults to ACTIVE; INACTIVE rows require lastWorkingDay.</p>
+      <p class="roster-help"><strong>This import does not create user accounts, send invitations, or create biometric mappings.</strong></p>
+      <textarea id="roster-csv" class="roster-textarea" spellcheck="false" aria-label="Employee roster CSV" placeholder="employeeId,firstName,middleName,lastName,email,mobile,departmentId,positionId,employmentType,employmentCategory,hireDate,lastWorkingDay,basicSalary,status"></textarea>
+      <div class="roster-actions"><button class="primary-button" id="preview-roster" type="button">Validate roster</button><button class="secondary-button" id="load-roster-template" type="button">Load CSV template</button></div>
+      <p id="roster-message" class="auth-message" role="status" hidden></p><div id="roster-preview-panel" hidden></div>
+    </section>`;
+  const list = $("employee-directory-list"), search = $("employee-search"), count = $("employee-count");
+  const rosterCard = $("roster-import-card");
+  let canEdit = roleOf(activeUser) === "DEVELOPER";
+  let rosterUiBound = false;
+  rosterCard.hidden = true;
+  let employees = [], parsedRoster = null, latestPreview = null, previewFingerprint = "";
+  function rosterMessage(text, type) {
+    const note = $("roster-message"); note.textContent = text;
+    note.className = "auth-message" + (type ? " " + type : ""); note.hidden = false;
+  }
+  function renderDirectory() {
+    const query = String(search.value || "").trim().toLowerCase();
+    const filtered = employees.filter(e => [e.employeeId,e.fullName,e.departmentName,e.positionTitle,e.status,e.employmentCategory].join(" ").toLowerCase().includes(query));
+    count.textContent = filtered.length + " of " + employees.length + " employees";
+    if (!filtered.length) { list.innerHTML = '<p class="muted-copy">No matching employee records.</p>'; return; }
+    list.innerHTML = '<table class="employee-table"><thead><tr><th>Employee</th><th>Department</th><th>Position</th><th>Employment</th><th>Status</th><th>Hire date</th></tr></thead><tbody>' +
+      filtered.map(e => '<tr><td><strong>' + escapeHtml(e.fullName) + '</strong><small>' + escapeHtml(e.employeeId) + '</small></td><td>' + escapeHtml(e.departmentName || e.departmentId || "—") +
+      '</td><td>' + escapeHtml(e.positionTitle || e.positionId || "—") + '</td><td>' + escapeHtml(e.employmentCategory || "—") + '<small>' + escapeHtml(e.employmentType || "") +
+      '</small></td><td><span class="employee-status ' + employeeStatusClass_(e.status) + '">' + escapeHtml(e.status || "UNKNOWN") +
+      '</span></td><td>' + escapeHtml(e.hireDate || "—") + '</td></tr>').join("") + '</tbody></table>';
+  }
+  async function loadDirectory() {
+    list.textContent = "Loading employees…";
+    try {
+      const result = await callPayrollApi("listEmployees", { sessionToken: token });
+      employees = Array.isArray(result.employees) ? result.employees : [];
+      canEdit = roleOf(activeUser) === "DEVELOPER" || result.canEditEmployees === true;
+      rosterCard.hidden = !canEdit;
+      renderDirectory();
+      if (canEdit && !rosterUiBound) { bindRosterImportUi(); rosterUiBound = true; }
+    } catch (error) {
+      list.innerHTML = '<p class="auth-message error">' + escapeHtml(error.message || "Could not load employee records.") + '</p>';
+      count.textContent = "Directory unavailable";
+    }
+  }
+  $("refresh-employees").addEventListener("click", loadDirectory);
+  search.addEventListener("input", renderDirectory);
+  function bindRosterImportUi() {
+    const sample = "employeeId,firstName,middleName,lastName,email,mobile,departmentId,positionId,employmentType,employmentCategory,hireDate,lastWorkingDay,basicSalary,status\nEMP-014,First,,Last,,,DEPT-005,POS-021,,,,,,ACTIVE";
+    $("load-roster-template").addEventListener("click", () => {
+      $("roster-csv").value = sample; latestPreview = null; parsedRoster = null; previewFingerprint = "";
+      $("roster-preview-panel").hidden = true; rosterMessage("Template loaded. Replace the sample row and validate.", "success");
+    });
+    $("roster-csv").addEventListener("input", () => {
+      latestPreview = null; parsedRoster = null; previewFingerprint = ""; $("roster-preview-panel").hidden = true;
+      $("roster-message").hidden = true;
+    });
+    $("preview-roster").addEventListener("click", async () => {
+      const button = $("preview-roster"); button.disabled = true; button.textContent = "Validating…";
+      $("roster-preview-panel").hidden = true;
+      try {
+        parsedRoster = parseRosterCsv_($("roster-csv").value); previewFingerprint = $("roster-csv").value;
+        latestPreview = await callPayrollApi("previewEmployeeRoster", { sessionToken: token, employees: parsedRoster });
+        renderRosterPreview(latestPreview);
+        rosterMessage(latestPreview.message || "Roster validation completed.", latestPreview.valid ? "success" : "error");
+      } catch (error) {
+        latestPreview = null; parsedRoster = null; previewFingerprint = ""; rosterMessage(error.message || "Roster validation failed.", "error");
+      } finally { button.disabled = false; button.textContent = "Validate roster"; }
+    });
+  }
+  function renderRosterPreview(preview) {
+    const panel = $("roster-preview-panel"), rows = Array.isArray(preview.rows) ? preview.rows : [];
+    panel.innerHTML = '<div class="employee-metrics"><span class="employee-metric"><strong>' + (Number(preview.total) || rows.length) +
+      '</strong> total</span><span class="employee-metric"><strong>' + (Number(preview.validCount) || 0) +
+      '</strong> valid</span><span class="employee-metric"><strong>' + (Number(preview.invalidCount) || 0) + '</strong> with errors</span></div>' +
+      '<div class="roster-preview"><table><thead><tr><th>Row</th><th>Employee ID</th><th>Name</th><th>Department</th><th>Position</th><th>Status</th><th>Validation</th></tr></thead><tbody>' +
+      rows.map(item => {
+        const e = item.employee || {}, errors = Array.isArray(item.errors) ? item.errors : [];
+        return '<tr><td>' + (Number(item.rowNumber) || "—") + '</td><td>' + escapeHtml(e.employeeId || "—") + '</td><td>' +
+          escapeHtml([e.firstName,e.middleName,e.lastName].filter(Boolean).join(" ")) + '</td><td>' + escapeHtml(e.departmentId || "—") +
+          '</td><td>' + escapeHtml(e.positionId || "—") + '</td><td>' + escapeHtml(e.status || "—") + '</td><td class="' +
+          (errors.length ? "roster-errors" : "") + '">' + (errors.length ? escapeHtml(errors.join(" · ")) : "Valid") + '</td></tr>';
+      }).join("") + '</tbody></table></div><p class="roster-help">Validation is read-only. No employee records have been written.</p>' +
+      (preview.valid ? '<label class="roster-confirm"><input type="checkbox" id="confirm-roster-import"><span>I reviewed these ' + rows.length +
+      ' employee records and explicitly authorize importing this roster.</span></label><div class="roster-actions"><button class="primary-button" id="commit-roster" type="button" disabled>Confirm and import ' +
+      rows.length + ' employees</button></div>' : '<p class="auth-message error">Correct the CSV errors, then validate again. Import is disabled.</p>');
+    panel.hidden = false;
+    const confirmBox = $("confirm-roster-import"), commitButton = $("commit-roster");
+    if (!confirmBox || !commitButton) return;
+    confirmBox.addEventListener("change", () => commitButton.disabled = !confirmBox.checked);
+    commitButton.addEventListener("click", async () => {
+      if (!latestPreview?.valid || previewFingerprint !== $("roster-csv").value || !confirmBox.checked) {
+        rosterMessage("The preview is no longer current or confirmation is missing. Validate again.", "error"); return;
+      }
+      if (!confirm("Import " + rows.length + " employee records into the connected spreadsheet? No accounts, invitations, or biometric mappings will be created.")) return;
+      commitButton.disabled = true; commitButton.textContent = "Importing roster…";
+      try {
+        const result = await callPayrollApi("commitEmployeeRoster", { sessionToken: token, employees: parsedRoster, confirm: true });
+        latestPreview = null; $("roster-preview-panel").hidden = true; $("roster-csv").value = "";
+        rosterMessage((result.message || "Roster imported.") + " Imported: " + (result.importedCount || 0) +
+          ". Batch: " + (result.batchId || "—") + ". Audit logged: " + (result.auditLogged === true ? "Yes" : "Needs review") + ".",
+          result.auditLogged === false ? "error" : "success");
+        await loadDirectory();
+      } catch (error) {
+        rosterMessage(error.message || "Roster import failed. No success was reported.", "error");
+        commitButton.disabled = false; commitButton.textContent = "Confirm and import " + rows.length + " employees";
+      }
+    });
+  }
+  await loadDirectory();
+}
+
+/* BIOMETRIC MAPPING */
+async function renderBiometricMappingPage() {
+  const token = readSession().token;
+  $("page-content").innerHTML = `
+    <section class="content-card">
+      <div class="section-heading mapping-intro"><div><h2>Register biometric assignment</h2>
+        <p>Map a device's biometric User ID to an existing STIKI employee.</p></div></div>
+      <form id="biometric-mapping-form" class="mapping-form">
+        <div class="mapping-fields">
+          <div><label for="mapping-device-id">Device ID</label><input id="mapping-device-id" maxlength="100" required placeholder="e.g. DELI-DEVICE-01"></div>
+          <div><label for="mapping-biometric-id">Biometric User ID</label><input id="mapping-biometric-id" maxlength="100" required placeholder="ID shown in Deli report"></div>
+          <div><label for="mapping-employee">STIKI employee</label><select id="mapping-employee" required><option value="">Loading employees…</option></select></div>
+          <div><label for="mapping-effective-from">Effective from</label><input id="mapping-effective-from" type="date" required></div>
+          <div><label for="mapping-effective-to">Effective to (optional)</label><input id="mapping-effective-to" type="date"></div>
+        </div>
+        <button class="primary-button mapping-submit" id="save-biometric-mapping" type="submit">Save biometric mapping</button>
+        <p class="form-help">A blank end date means the assignment has no planned end date. Existing assignments are preserved; a forward reassignment closes the previous active assignment automatically.</p>
+        <p id="mapping-action-message" class="auth-message" role="status" hidden></p>
+      </form>
+    </section>
+    <section class="content-card">
+      <div class="section-heading"><div><h2>Mapping records</h2><p>Current and historical biometric ID assignments.</p></div>
+      <button class="secondary-button" id="refresh-mappings" type="button">Refresh</button></div>
+      <div id="biometric-mappings-list">Loading mappings…</div>
+    </section>`;
+  const employeeSelect = $("mapping-employee");
+  const note = $("mapping-action-message");
+  const today = new Date();
+  const localToday = new Date(today.getTime() - today.getTimezoneOffset() * 60000).toISOString().slice(0,10);
+  $("mapping-effective-from").value = localToday;
+  function mappingMessage(text, type) {
+    note.textContent = text; note.className = "auth-message " + type; note.hidden = false;
+  }
+  async function loadEmployees() {
+    const result = await callPayrollApi("listBiometricMappingEmployees", { sessionToken: token });
+    const employees = Array.isArray(result.employees) ? result.employees : [];
+    employeeSelect.innerHTML = '<option value="">Select an employee</option>' + employees.map(employee => {
+      const label = `${employee.employeeId} — ${employee.fullName}${employee.status && employee.status !== "ACTIVE" ? " (" + employee.status + ")" : ""}`;
+      return `<option value="${escapeHtml(employee.employeeId)}">${escapeHtml(label)}</option>`;
+    }).join("");
+    if (!employees.length) employeeSelect.innerHTML = '<option value="">No employees available</option>';
+  }
+  function formatDate(value) { return value ? escapeHtml(String(value).slice(0,10)) : "Open"; }
+  async function loadMappings() {
+    const list = $("biometric-mappings-list");
+    list.textContent = "Loading mappings…";
+    try {
+      const result = await callPayrollApi("listBiometricMappings", { sessionToken: token });
+      const mappings = Array.isArray(result.mappings) ? result.mappings : [];
+      if (!mappings.length) { list.innerHTML = '<p class="muted-copy">No biometric mappings have been registered yet.</p>'; return; }
+      list.innerHTML = `<div class="mapping-list">${mappings.map(item => {
+        const active = String(item.status).toUpperCase() === "ACTIVE";
+        const identity = `${item.deviceId} · ${item.biometricUserId}`;
+        return `<article class="mapping-row">
+          <div class="mapping-record-main">
+            <div class="mapping-record-title"><strong>${escapeHtml(identity)}</strong><span class="mapping-status ${active ? "is-active" : "is-inactive"}">${escapeHtml(item.status || "UNKNOWN")}</span></div>
+            <div class="mapping-employee">${escapeHtml(item.employeeName || "Employee not found")} <span>(${escapeHtml(item.employeeId || "—")})</span></div>
+            <small>Effective: ${formatDate(item.effectiveFrom)} – ${formatDate(item.effectiveTo)}</small>
+            <small>Mapping ID: ${escapeHtml(item.mappingId)} · Updated: ${escapeHtml(item.updatedAt || item.createdAt || "—")}</small>
+          </div>
+          ${active ? `<div class="mapping-row-actions"><button class="secondary-button" type="button" data-mapping-deactivate="${escapeHtml(item.mappingId)}">Deactivate</button></div>` : ""}
+        </article>`;
+      }).join("")}</div>`;
+    } catch (error) {
+      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load mappings.")}</p>`;
+    }
+  }
+  $("biometric-mapping-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = $("save-biometric-mapping");
+    button.disabled = true; button.textContent = "Saving mapping…"; note.hidden = true;
+    const effectiveFrom = $("mapping-effective-from").value;
+    const effectiveTo = $("mapping-effective-to").value;
+    if (effectiveTo && effectiveTo < effectiveFrom) {
+      mappingMessage("Effective to cannot be earlier than effective from.", "error");
+      button.disabled = false; button.textContent = "Save biometric mapping"; return;
+    }
+    try {
+      await callPayrollApi("saveBiometricMapping", {
+        sessionToken: token,
+        deviceId: $("mapping-device-id").value.trim(),
+        biometricUserId: $("mapping-biometric-id").value.trim(),
+        employeeId: employeeSelect.value,
+        effectiveFrom,
+        effectiveTo
+      });
+      mappingMessage("Biometric mapping saved.", "success");
+      $("mapping-biometric-id").value = "";
+      $("mapping-effective-to").value = "";
+      await loadMappings();
+    } catch (error) { mappingMessage(error.message || "Could not save the mapping.", "error"); }
+    finally { button.disabled = false; button.textContent = "Save biometric mapping"; }
+  });
+  $("refresh-mappings").addEventListener("click", loadMappings);
+  $("biometric-mappings-list").addEventListener("click", async event => {
+    const button = event.target.closest("[data-mapping-deactivate]");
+    if (!button) return;
+    const mappingId = button.dataset.mappingDeactivate;
+    if (!confirm("Deactivate this biometric mapping? The mapping history will be retained.")) return;
+    button.disabled = true;
+    try {
+      await callPayrollApi("deactivateBiometricMapping", { sessionToken: token, mappingId });
+      await loadMappings();
+    } catch (error) { alert(error.message || "Could not deactivate the mapping."); button.disabled = false; }
+  });
+  try { await loadEmployees(); await loadMappings(); }
+  catch (error) { mappingMessage(error.message || "Could not load mapping data.", "error"); }
+}
+
+/* DELI ATTENDANCE IMPORT — BROWSER PARSE / READ-ONLY PREVIEW */
+async function renderDeliAttendanceImportPage() {
+  const page = $("page-content"), token = readSession().token;
+  page.innerHTML = [
+    '<style>',
+    '.deli-files{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin:16px 0}',
+    '.deli-file{border:1px dashed #cbd5e1;border-radius:10px;padding:13px;background:#fbfcfe}',
+    '.deli-file label{display:block;font-size:12px;font-weight:700;margin-bottom:8px}',
+    '.deli-file input{width:100%;font-size:12px}.deli-muted{font-size:12px;color:#64748b;line-height:1.55}',
+    '.deli-warning{padding:12px;border-radius:9px;background:#fff7e8;color:#854d0e;font-size:12px;line-height:1.5;margin:12px 0}',
+    '.deli-progress{border:1px solid #e2e8f0;border-radius:12px;padding:15px;margin:15px 0;background:#fff}',
+    '.deli-progress-head{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:10px}',
+    '.deli-progress-track{height:10px;background:#e9eef5;border-radius:20px;overflow:hidden}',
+    '.deli-progress-fill{height:100%;width:0;background:#26966c;border-radius:20px;transition:width .2s ease}',
+    '.deli-progress-meta{display:flex;justify-content:space-between;gap:12px;margin-top:8px;font-size:11px;color:#64748b}',
+    '.deli-progress-steps{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:14px}',
+    '.deli-progress-step{font-size:11px;color:#94a3b8;padding-top:8px;border-top:3px solid #e2e8f0}',
+    '.deli-progress-step.active{color:#1d4ed8;border-color:#3b82f6;font-weight:700}',
+    '.deli-progress-step.done{color:#15803d;border-color:#16a34a}',
+    '.deli-progress-step.failed{color:#b91c1c;border-color:#dc2626}',
+    '@media(max-width:760px){.deli-progress-steps{grid-template-columns:1fr 1fr}.deli-progress-meta{flex-wrap:wrap}}',
+    '.deli-controls{display:flex;gap:10px;align-items:end;flex-wrap:wrap}.deli-controls label{display:grid;gap:5px;font-size:12px;font-weight:700}',
+    '.deli-controls input{padding:9px;border:1px solid #cbd5e1;border-radius:8px}',
+    '.deli-metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin:15px 0}',
+    '.deli-metric{padding:12px;border:1px solid #e7ebf2;border-radius:9px;background:#f8fafc}',
+    '.deli-metric strong{display:block;font-size:22px;color:#172554}.deli-metric span{font-size:11px;color:#64748b}',
+    '.deli-table-wrap{overflow:auto;max-height:520px}.deli-table{width:100%;min-width:850px;border-collapse:collapse;font-size:12px}',
+    '.deli-table th,.deli-table td{padding:9px;border-bottom:1px solid #e7ebf2;text-align:left;vertical-align:top}',
+    '.deli-table th{position:sticky;top:0;background:#f8fafc}.deli-tag{font-size:10px;font-weight:700;color:#a34a12}',
+    '.deli-raw{max-width:260px;white-space:normal}.deli-raw summary{cursor:pointer;color:#1d4ed8;font-weight:700}.deli-raw pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.45 ui-monospace,monospace;background:#f8fafc;padding:8px;border-radius:6px}',
+    '@media(max-width:760px){.deli-files{grid-template-columns:1fr}.deli-metrics{grid-template-columns:repeat(2,1fr)}}',
+    '</style>',
+    '<section class="content-card"><h2>Deli biometric attendance — import preview</h2>',
+    '<p class="deli-muted">Select the three Deli reports for the same reporting period. SheetJS reads the workbooks in your browser and STIKI checks biometric IDs against existing effective-dated mappings. Files are not uploaded.</p>',
+    '<div class="deli-warning"><strong>Preview only:</strong> this page does not create attendance events, daily attendance rows, payroll results, employee records, or biometric mappings.</div>',
+    '<div class="deli-files">',
+    '<div class="deli-file"><label for="deli-record">1. Employee Attendance Record</label><input id="deli-record" type="file" accept=".xls,.xlsx"></div>',
+    '<div class="deli-file"><label for="deli-abnormal">2. Abnormal Report</label><input id="deli-abnormal" type="file" accept=".xls,.xlsx"></div>',
+    '<div class="deli-file"><label for="deli-stat">3. Attendance Report</label><input id="deli-stat" type="file" accept=".xls,.xlsx"></div>',
+    '</div><div class="deli-controls"><label>Biometric device ID<input id="deli-device" value="DELI-01" maxlength="100"></label>',
+    '<button class="primary-button" id="deli-run" type="button">Parse and validate preview</button>',
+    '<button class="secondary-button" id="deli-clear" type="button">Clear</button></div>',
+    '<div class="deli-progress" id="deli-progress" hidden aria-live="polite"><div class="deli-progress-head"><strong id="deli-progress-title">Ready</strong><strong id="deli-progress-percent">0%</strong></div>',
+    '<div class="deli-progress-track" role="progressbar" aria-label="Attendance preview progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="deli-progress-bar"><div class="deli-progress-fill" id="deli-progress-fill"></div></div>',
+    '<div class="deli-progress-meta"><span id="deli-progress-detail">Waiting to start</span><span id="deli-progress-elapsed">Elapsed 0:00</span></div>',
+    '<div class="deli-progress-steps" id="deli-progress-steps"><div class="deli-progress-step">1. Files</div><div class="deli-progress-step">2. SheetJS</div><div class="deli-progress-step">3. Parse reports</div><div class="deli-progress-step">4. Match IDs</div><div class="deli-progress-step">5. Build preview</div></div></div>',
+    '<p id="deli-message" class="auth-message" role="status" hidden></p></section>',
+    '<section class="content-card" id="deli-id-summary" hidden><h2>Biometric ID diagnostic</h2><p id="deli-id-summary-note" class="deli-muted"></p>',
+    '<div class="deli-table-wrap"><table class="deli-table"><thead><tr><th>Biometric ID</th><th>Report name(s)</th><th>Dates</th><th>Days</th><th>Punch pairs</th><th>Mapping candidates</th></tr></thead><tbody id="deli-id-summary-body"></tbody></table></div>',
+    '<p class="deli-muted">Read-only diagnostic. Candidate mappings are shown regardless of device or effective date; they are not treated as valid mappings.</p></section>',
+    '<section class="content-card" id="deli-results" hidden><h2>Validation summary</h2><p id="deli-period" class="deli-muted"></p>',
+    '<div class="deli-metrics"><div class="deli-metric"><strong id="deli-days">0</strong><span>Employee-days</span></div>',
+    '<div class="deli-metric"><strong id="deli-pairs">0</strong><span>Punch pairs</span></div>',
+    '<div class="deli-metric"><strong id="deli-matched">0</strong><span>Mapped days</span></div>',
+    '<div class="deli-metric"><strong id="deli-issues">0</strong><span>Review items</span></div></div>',
+    '<p id="deli-source-summary" class="deli-muted"></p><div class="deli-table-wrap"><table class="deli-table">',
+    '<thead><tr><th>Biometric ID</th><th>Date</th><th>STIKI employee</th><th>Punch pairs</th><th>Raw punch cells</th><th>Abnormal note</th><th>Validation</th><th>Admin decision</th></tr></thead>',
+    '<tbody id="deli-body"></tbody></table></div><p class="deli-muted">Deli statistic totals are reconciliation references only; they are not STIKI payroll calculations.</p></section>'
+  ].join("");
+  const $id = id => document.getElementById(id);
+  const message = (text,type) => { $id("deli-message").textContent=text; $id("deli-message").className="auth-message"+(type?" "+type:""); $id("deli-message").hidden=false; };
+  let progressStartedAt=0, progressTimer=null, currentProgressStep=0;
+  const progressSteps=["Files","SheetJS","Parse reports","Match IDs","Build preview"];
+  function updateProgress(percent,title,detail,activeStep,state="active") {
+    currentProgressStep=activeStep;
+    const panel=$id("deli-progress");panel.hidden=false;
+    $id("deli-progress-title").textContent=title;$id("deli-progress-percent").textContent=percent+"%";
+    $id("deli-progress-fill").style.width=percent+"%";
+    const bar=$id("deli-progress-bar");bar.setAttribute("aria-valuenow",String(percent));
+    $id("deli-progress-detail").textContent=detail;
+    const elapsed=Math.max(0,Math.floor((Date.now()-progressStartedAt)/1000));
+    $id("deli-progress-elapsed").textContent="Elapsed "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0");
+    [...$id("deli-progress-steps").children].forEach((node,index)=>{
+      node.className="deli-progress-step"+(index<activeStep?" done":index===activeStep?" "+state:"");
+      if(index<activeStep)node.textContent="✓ "+(index+1)+". "+progressSteps[index];
+      else node.textContent=(index+1)+". "+progressSteps[index];
+    });
+  }
+  function finishProgress(ok,detail) {
+    if(progressTimer){clearInterval(progressTimer);progressTimer=null;}
+    updateProgress(ok?100:Number($id("deli-progress-bar").getAttribute("aria-valuenow")||0),ok?"Preview ready":"Preview stopped",detail,ok?5:currentProgressStep,ok?"done":"failed");
+    if(ok)[...$id("deli-progress-steps").children].forEach((node,index)=>{node.className="deli-progress-step done";node.textContent="✓ "+(index+1)+". "+progressSteps[index];});
+  }
+  $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
+  let XLSXLib = null;
+  const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
+  function periodOf(wb) {
+    // Reporting period is in header rows; avoid converting entire worksheets.
+    for(const sn of wb.SheetNames){
+      const a=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:"",range:"A1:AZ8"});
+      for(const row of a) for(const v of row){
+        const m=text(v).match(/(\d{4}-\d{2}-\d{2})\s*[~\-]\s*(\d{4}-\d{2}-\d{2})/);
+        if(m)return {start:m[1],end:m[2]};
+      }
+    }
+    return null;
+  }
+  function datesOf(p) {
+    const a=new Date(p.start+"T00:00:00Z"),b=new Date(p.end+"T00:00:00Z"),out=[];
+    if(!Number.isFinite(a.getTime())||!Number.isFinite(b.getTime())||b<a)throw Error("Invalid reporting period.");
+    for(let d=new Date(a);d<=b&&out.length<63;d.setUTCDate(d.getUTCDate()+1))out.push(d.toISOString().slice(0,10));
+    if(!out.length||out.length>62)throw Error("Reporting period is outside the supported range.");
+    return out;
+  }
+  function punch(value) {
+    const raw=text(value),lines=raw.split(/\n+/).map(s=>s.trim()).filter(Boolean),times=[];
+    lines.forEach(s=>{const m=s.match(/(?:^|\s)([01]?\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?(?:\.\d+)?(?:$|\s)/);if(m)times.push((m[1].length===1?"0"+m[1]:m[1])+":"+m[2]+(m[3]?":"+m[3]:""));});
+    const pairs=[];for(let j=0;j+1<times.length;j+=2)pairs.push({in:times[j],out:times[j+1]});
+    return {raw,lines,times,pairs,unmatchedTimes:times.length%2?times.slice(-1):[],incomplete:times.length%2===1,unreadable:lines.length>0&&times.length===0};
+  }
+  function parseRecord(wb,p) {
+    const sn=wb.SheetNames.find(n=>/employee attendance record/i.test(n));if(!sn)throw Error("Employee Attendance Record sheet not found.");
+    const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),dates=datesOf(p),out=[];
+    for(let i=0;i<rows.length;){
+      const r=rows[i]||[],ix=r.findIndex(v=>/^user id\s*:?$/i.test(text(v)));if(ix<0){i++;continue;}
+      const id=text(r[ix+1]),ni=r.findIndex(v=>/^name\s*:?$/i.test(text(v))),name=ni<0?"":text(r[ni+1]),hdr=rows[i+1]||[];
+      const cols=[];let cursor=0;
+      for(let c=0;c<hdr.length;c++){const n=Number(hdr[c]);if(Number.isInteger(n)&&n>=1&&n<=31){while(cursor<dates.length&&Number(dates[cursor].slice(8,10))!==n)cursor++;if(cursor<dates.length){cols.push({c,date:dates[cursor]});cursor++;}}}
+      if(cols.length!==dates.length)throw Error("Could not align date columns for biometric ID "+id+".");
+      let end=i+2;while(end<rows.length&&!(rows[end]||[]).some(v=>/^user id\s*:?$/i.test(text(v))))end++;
+      cols.forEach(col=>{const pairs=[],rawCells=[],unmatchedTimes=[];let incomplete=false,unreadable=false;for(let rr=i+2;rr<end;rr++){const cellValue=(rows[rr]||[])[col.c];if(text(cellValue)==="")continue;const x=punch(cellValue);rawCells.push({sheetRow:rr+1,raw:x.raw,lines:x.lines,times:x.times,unmatchedTimes:x.unmatchedTimes});pairs.push(...x.pairs);incomplete=incomplete||x.incomplete;unreadable=unreadable||x.unreadable;unmatchedTimes.push(...x.unmatchedTimes.map(value=>({sheetRow:rr+1,value})));}
+        if(rawCells.length)out.push({id,name,date:col.date,pairs,incomplete,unreadable,rawCells,unmatchedTimes,sourceRowMissing:false});});
+      i=end;
+    }
+    if(!out.length)throw Error("No punch records found in Employee Attendance Record.");
+    return out;
+  }
+  function parseAbnormal(wb) {
+    const sn=wb.SheetNames.find(n=>/abnormal report/i.test(n));if(!sn)throw Error("Abnormal Report sheet not found.");
+    const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
+    for(let i=4;i<rows.length;i++){const r=rows[i]||[],id=text(r[0]);let d=r[3];if(!id||!d)continue;
+      const date=d instanceof Date?d.toISOString().slice(0,10):text(d).slice(0,10);
+      out.push({id,date,late:text(r[8]),early:text(r[9]),remark:text(r[11])});}
+    return out;
+  }
+  function parseStats(wb) {
+    const sn=wb.SheetNames.find(n=>/attendance statistic table/i.test(n));if(!sn)throw Error("Attendance Statistic Table missing from Attendance Report.");
+    const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
+    for(let i=4;i<rows.length;i++){const r=rows[i]||[];if(text(r[0]))out.push({id:text(r[0]),name:text(r[1]),actual:r[4],late:r[6],early:r[8],otNormal:r[9],otHoliday:r[10],absence:r[13]});}
+    return out;
+  }
+  function esc(v){return escapeHtml(v===null||v===undefined?"":v);}
+  const yieldToBrowser=()=>new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+  async function loadSheetJs(){
+    if(window.XLSX&&typeof window.XLSX.read==="function"){
+      XLSXLib=window.XLSX;
+      return XLSXLib;
+    }
+    if(XLSXLib&&typeof XLSXLib.read==="function")return XLSXLib;
+
+    const selector='script[data-stiki-sheetjs="0.20.3"]';
+    let script=document.querySelector(selector);
+
+    // A previous attempt may have left behind a loaded/failed tag without
+    // initializing the global. Reusing its already-fired events would hang.
+    if(script&&(!script.dataset.stikiState||script.dataset.stikiState==="loaded"||script.dataset.stikiState==="failed")){
+      script.remove();
+      script=null;
+    }
+
+    await new Promise((resolve,reject)=>{
+      let settled=false;
+      let timeoutId=null;
+      const finish=(error)=>{
+        if(settled)return;
+        settled=true;
+        if(timeoutId!==null)clearTimeout(timeoutId);
+        if(error){
+          if(script&&script.dataset.stikiState!=="loaded")script.remove();
+          reject(error);
+        }else if(window.XLSX&&typeof window.XLSX.read==="function"){
+          if(script)script.dataset.stikiState="loaded";
+          resolve();
+        }else{
+          if(script)script.remove();
+          reject(Error("SheetJS script loaded, but window.XLSX.read is unavailable. The CDN build did not initialize in this Apps Script frame."));
+        }
+      };
+
+      if(!script){
+        script=document.createElement("script");
+        script.src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js";
+        script.async=true;
+        script.dataset.stikiSheetjs="0.20.3";
+        script.dataset.stikiState="loading";
+      }
+
+      script.addEventListener("load",()=>finish(null),{once:true});
+      script.addEventListener("error",()=>{
+        script.dataset.stikiState="failed";
+        finish(Error("SheetJS browser build failed to load from the CDN. Check the Apps Script frame's network/console errors."));
+      },{once:true});
+
+      timeoutId=setTimeout(()=>{
+        script.dataset.stikiState="failed";
+        finish(Error("SheetJS browser build did not initialize within 30 seconds. The app frame may be blocking the CDN script."));
+      },30000);
+
+      // Append only newly-created tags. An existing tag is already in flight.
+      if(!script.isConnected)document.head.appendChild(script);
+
+      // Covers a script that completed between the initial check and listeners.
+      if(window.XLSX&&typeof window.XLSX.read==="function")finish(null);
+    });
+
+    XLSXLib=window.XLSX;
+    return XLSXLib;
+  }
+  $id("deli-run").addEventListener("click",async()=>{
+    const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";
+    progressStartedAt=Date.now();if(progressTimer)clearInterval(progressTimer);progressTimer=setInterval(()=>{const elapsed=Math.max(0,Math.floor((Date.now()-progressStartedAt)/1000));$id("deli-progress-elapsed").textContent="Elapsed "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0");},1000);
+    updateProgress(3,"Checking selected files","Validating the three report files and device ID",0);
+    await yieldToBrowser();
+    try{
+      const fs=["deli-record","deli-abnormal","deli-stat"].map(id=>$id(id).files[0]);
+      if(fs.some(f=>!f))throw Error("Choose all three Deli reports.");
+      fs.forEach(f=>{if(f.size>15*1024*1024)throw Error(f.name+" exceeds 15 MB.");if(!/\.(xls|xlsx)$/i.test(f.name))throw Error(f.name+" is not an XLS/XLSX workbook.");});
+      const device=text($id("deli-device").value);if(!device)throw Error("Enter the mapped biometric device ID.");
+      updateProgress(10,"Loading SheetJS","Loading spreadsheet parser (30-second safety timeout)",1);
+      message("Loading SheetJS from the pinned CDN…","");
+      await yieldToBrowser();
+      await loadSheetJs();
+      const books=[];
+      for(let i=0;i<fs.length;i++){
+        updateProgress(22+Math.round(i*10/3),"Reading workbooks","Reading report "+(i+1)+" of 3: "+fs[i].name,2);
+        await yieldToBrowser();
+        const buffer=await fs[i].arrayBuffer();
+        books.push(XLSXLib.read(buffer,{type:"array",cellDates:true}));
+        await yieldToBrowser();
+      }
+      updateProgress(35,"Checking report periods","Scanning workbook header rows only",2);
+      await yieldToBrowser();
+      const p=books.map(periodOf),period=p.find(Boolean);if(!period)throw Error("Reporting period not found in report headers.");
+      if(p.some(x=>!x||x.start!==period.start||x.end!==period.end))throw Error("The three reports must cover the same reporting period.");
+      updateProgress(48,"Parsing attendance data","Extracting punch pairs and exception rows",2);
+      await yieldToBrowser();
+      const records=parseRecord(books[0],period);
+      await yieldToBrowser();
+      const abnormal=parseAbnormal(books[1]);
+      await yieldToBrowser();
+      const stats=parseStats(books[2]);
+      updateProgress(66,"Checking biometric mappings","Loading effective-dated STIKI mappings",3);
+      message("Checking effective-dated STIKI biometric mappings…","");
+      await yieldToBrowser();
+      const result=await callPayrollApi("listBiometricMappings",{sessionToken:token}),mappings=Array.isArray(result.mappings)?result.mappings:[];
+      const businessSettings=await callPayrollApi("getBusinessOperatingSchedule",{sessionToken:token});
+      const operatingSchedule=businessSettings.current&&businessSettings.current.days?businessSettings.current:null;
+      const scheduleResult=await callPayrollApi("listWorkSchedules",{sessionToken:token,fromDate:period.start,toDate:period.end});
+      const workSchedules=Array.isArray(scheduleResult.schedules)?scheduleResult.schedules:[];
+      const exceptionResult=await callPayrollApi("listAttendanceImportExceptions",{sessionToken:token});
+      const existingResolutions=new Map();
+      (Array.isArray(exceptionResult.resolutions)?exceptionResult.resolutions:[]).forEach(item=>{if(!existingResolutions.has(item.previewKey))existingResolutions.set(item.previewKey,item);});
+      const mappingIndex=new Map();
+      mappings.forEach(m=>{
+        const key=String(m.deviceId||"").trim().toUpperCase()+"|"+String(m.biometricUserId||"").trim().toUpperCase();
+        if(!mappingIndex.has(key))mappingIndex.set(key,[]);
+        mappingIndex.get(key).push(m);
+      });
+      updateProgress(78,"Reviewing attendance exceptions","Checking duplicates, missing punches and abnormal flags",3);
+      await yieldToBrowser();
+      const abMap=new Map();abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!abMap.has(k))abMap.set(k,[]);abMap.get(k).push(a);});
+      const existingKeys=new Set(records.map(r=>r.id+"|"+r.date));
+      abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false,rawCells:[],unmatchedTimes:[],sourceRowMissing:true});existingKeys.add(k);}});
+      const scheduleIndex=new Map();
+      workSchedules.forEach(entry=>scheduleIndex.set(String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate,entry));
+      const mappingByEmployee=new Map();
+      mappings.filter(m=>String(m.deviceId||"").trim().toUpperCase()===device.toUpperCase()).forEach(m=>{
+        const key=String(m.employeeId||"").toUpperCase();if(!mappingByEmployee.has(key))mappingByEmployee.set(key,[]);mappingByEmployee.get(key).push(m);
+      });
+      const existingEmployeeDayKeys=new Set();
+      records.forEach(r=>{
+        const candidates=(mappingIndex.get(device.toUpperCase()+"|"+String(r.id||"").toUpperCase())||[]).filter(m=>String(m.status||"").toUpperCase()==="ACTIVE"&&String(m.effectiveFrom||"").slice(0,10)<=r.date&&(!m.effectiveTo||String(m.effectiveTo).slice(0,10)>=r.date));
+        if(candidates.length===1)existingEmployeeDayKeys.add(String(candidates[0].employeeId||"").toUpperCase()+"|"+r.date);
+      });
+      // Create preview-only rows for scheduled workdays missing entirely from the Deli export.
+      workSchedules.filter(entry=>String(entry.status||"").toUpperCase()==="ACTIVE"&&String(entry.dayType||"").toUpperCase()==="WORK").forEach(entry=>{
+        const key=String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate;
+        if(existingEmployeeDayKeys.has(key))return;
+        const candidates=(mappingByEmployee.get(String(entry.employeeId||"").toUpperCase())||[]).filter(m=>String(m.status||"").toUpperCase()==="ACTIVE"&&String(m.effectiveFrom||"").slice(0,10)<=entry.workDate&&(!m.effectiveTo||String(m.effectiveTo).slice(0,10)>=entry.workDate));
+        if(candidates.length===1){records.push({id:candidates[0].biometricUserId,name:candidates[0].employeeName||"",date:entry.workDate,pairs:[],incomplete:false,unreadable:false,rawCells:[],unmatchedTimes:[],sourceRowMissing:true});existingKeys.add(candidates[0].biometricUserId+"|"+entry.workDate);existingEmployeeDayKeys.add(key);}
+      });
+      const rows=records.map(r=>{
+        const candidates=mappingIndex.get(device.toUpperCase()+"|"+r.id.toUpperCase())||[];
+        const m=candidates.filter(x=>String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"").slice(0,10)<=r.date&&(!x.effectiveTo||String(x.effectiveTo).slice(0,10)>=r.date));
+        const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];
+        if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
+        if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable punch cell");
+        if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
+        const employeeId=mapped?String(mapped.employeeId||"").toUpperCase():"";
+        const schedule=employeeId?scheduleIndex.get(employeeId+"|"+r.date):null;
+        if(r.sourceRowMissing)issues.push("No source row in Deli report");
+        if(schedule&&String(schedule.status||"").toUpperCase()==="ACTIVE"){
+          const dayType=String(schedule.dayType||"").toUpperCase();
+          if(dayType==="WORK"&&!r.pairs.length)issues.push("No punches on scheduled workday");
+          if((dayType==="REST"||dayType==="OFF")&&r.pairs.length)issues.push("Punches on scheduled rest/off day");
+          if(dayType==="WORK"&&r.pairs.length&&schedule.shift){
+            const toMinutes=value=>{const parts=String(value||"").split(":").map(Number);return parts.length>=2?parts[0]*60+parts[1]:NaN;};
+            const startAt=toMinutes(schedule.shift.startTime),endAt=toMinutes(schedule.shift.endTime);
+            const punchTimes=r.pairs.flatMap(pair=>[pair.in,pair.out]).map(toMinutes);
+            if(Number.isFinite(startAt)&&Number.isFinite(endAt)&&punchTimes.some(value=>Number.isFinite(value)&&(startAt<=endAt?(value<startAt||value>endAt):(value<startAt&&value>endAt))))issues.push("Punch outside assigned shift hours");
+          }
+        }else if(!r.pairs.length&&mapped){issues.push("Employee schedule not configured");}
+        if(operatingSchedule){
+          const dayKey=["sunday","monday","tuesday","wednesday","thursday","friday","saturday"][new Date(r.date+"T00:00:00Z").getUTCDay()];
+          const businessDay=operatingSchedule.days[dayKey];
+          if(businessDay){
+            if(!businessDay.open&&r.pairs.length)issues.push("Punches on business-closed day");
+            else if(!businessDay.open&&!r.pairs.length)issues.push("Business closed");
+            else if(businessDay.open&&r.pairs.length){
+              const toMinutes=value=>{const parts=String(value||"").split(":").map(Number);return parts.length>=2?parts[0]*60+parts[1]:NaN;};
+              const openAt=toMinutes(businessDay.openTime),closeAt=toMinutes(businessDay.closeTime);
+              const punchTimes=r.pairs.flatMap(pair=>[pair.in,pair.out]).map(toMinutes);
+              if(punchTimes.some(value=>Number.isFinite(value)&&(value<openAt||value>closeAt)))issues.push("Outside business hours");
+            }
+          }
+        }
+        return {...r,mapped,ab,issues};
+      });
+      updateProgress(90,"Preparing validation preview","Calculating summary counts and rendering employee-day results",4);
+      const dayCount=new Set(rows.map(r=>r.id+"|"+r.date)).size,pairCount=rows.reduce((n,r)=>n+r.pairs.length,0);
+      const mappedCount=new Set(rows.filter(r=>r.mapped).map(r=>r.id+"|"+r.date)).size,issueCount=rows.reduce((n,r)=>n+r.issues.length,0);
+      $id("deli-period").textContent=period.start+" to "+period.end;
+      $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
+      $id("deli-source-summary").textContent=records.length+" employee-day preview rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+mappings.length+" mappings checked; "+workSchedules.length+" employee schedule rows checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; business-hour flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Employee shift checks require an active dated schedule. Monthly totals are reconciliation-only.";
+      const body=$id("deli-body");body.innerHTML="";
+      const previewKeyFor=r=>{const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);};
+      const visibleRows=rows.slice(0,1500),chunkSize=150;
+      for(let start=0;start<visibleRows.length;start+=chunkSize){
+        const chunk=visibleRows.slice(start,start+chunkSize);
+        body.insertAdjacentHTML("beforeend",chunk.map(r=>{
+          const who=r.mapped?r.mapped.employeeId+" — "+(r.mapped.employeeName||"Mapped employee"):"UNMATCHED";
+          const pairs=r.pairs.map(x=>x.in+" → "+x.out).join("; ")||"No complete pair";
+          const notes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ")||"—";
+          const rawDetails=r.rawCells&&r.rawCells.length?r.rawCells.map(cell=>"Sheet row "+cell.sheetRow+" | raw: "+cell.raw+" | parsed: "+(cell.times.join(", ")||"none")+" | unmatched: "+(cell.unmatchedTimes.join(", ")||"none")).join("\n"):"No non-empty punch cells in the Deli record.";
+          const rawHtml='<details class="deli-raw"><summary>'+(r.rawCells?r.rawCells.length:0)+' source cell(s)</summary><pre>'+esc(rawDetails)+'</pre></details>';
+          const previewKey=previewKeyFor(r),savedDecision=existingResolutions.get(previewKey);
+          const decisionHtml=savedDecision?'<span class="deli-tag">'+esc(savedDecision.classification)+' · recorded</span>':(r.mapped&&r.issues.length?'<details class="deli-raw"><summary>Record decision</summary><label>Classification <select ><option value="">Choose…</option><option value="CONFIRMED_REST_DAY">Confirmed rest day</option><option value="CONFIRMED_HOLIDAY">Confirmed holiday</option><option value="MISSING_PUNCH">Missing punch</option><option value="EXPORT_ISSUE">Export issue</option><option value="ACCEPTED_WITH_EVIDENCE">Accepted with evidence</option><option value="OTHER">Other</option></select></label><textarea data-reason="'+previewKey+'" rows="2" placeholder="Reason / supporting context"></textarea><button class="secondary-button" type="button" data-resolve-key="'+esc(previewKey)+'">Save decision</button></details>':'—');
+          return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+rawHtml+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td><td>"+decisionHtml+"</td></tr>";
+        }).join(""));
+        await yieldToBrowser();
+      }
+      body.onclick=async event=>{
+        const button=event.target.closest("[data-resolve-key]");if(!button)return;
+        const key=button.getAttribute("data-resolve-key"),row=rows.find(item=>previewKeyFor(item)===key);if(!row||!row.mapped)return;
+        const details=button.closest("details"),classification=details.querySelector("select").value,reason=details.querySelector("textarea").value.trim();
+        if(!classification||!reason){message("Choose a classification and enter the reason before saving.","error");return;}
+        button.disabled=true;button.textContent="Saving…";
+        try{
+          const saved=await callPayrollApi("resolveAttendanceImportException",{sessionToken:token,previewKey:key,deviceId:device,biometricUserId:row.id,employeeId:row.mapped.employeeId,workDate:row.date,exceptionCode:row.issues.join("; "),classification,reason,sourceEvidence:{pairs:row.pairs,rawCells:row.rawCells||[],unmatchedTimes:row.unmatchedTimes||[],abnormal:row.ab||[],issues:row.issues}});
+          existingResolutions.set(key,{previewKey:key,classification:classification,resolutionId:saved.resolutionId});
+          details.innerHTML='<span class="deli-tag">'+esc(classification)+' · recorded</span><p class="deli-muted">Original source evidence was not changed.</p>';
+          message("Administrator decision recorded for "+row.mapped.employeeId+" on "+row.date+".","success");
+        }catch(error){button.disabled=false;button.textContent="Save decision";message(error.message||"Could not save exception decision.","error");}
+      };
+      if(rows.length>1500)$id("deli-source-summary").textContent+=" Table limited to first 1,500 rows.";
+
+      // Build an independent, read-only biometric ID summary from all parsed rows.
+      // Mapping candidates deliberately ignore device/date/status here so admins can
+      // see why an ID failed the stricter effective mapping check above.
+      const idGroups=new Map();
+      rows.forEach(r=>{
+        const key=String(r.id||"").trim();
+        if(!key)return;
+        if(!idGroups.has(key))idGroups.set(key,{id:key,names:new Set(),dates:[],days:0,pairs:0,mappedDays:0,candidates:[]});
+        const g=idGroups.get(key);
+        if(r.name)g.names.add(r.name);
+        g.dates.push(r.date);
+        g.days++;
+        g.pairs+=r.pairs.length;
+        if(r.mapped)g.mappedDays++;
+      });
+      const mappingsByBioId=new Map();
+      mappings.forEach(m=>{
+        const key=String(m.biometricUserId||"").trim().toUpperCase();
+        if(!mappingsByBioId.has(key))mappingsByBioId.set(key,[]);
+        mappingsByBioId.get(key).push(m);
+      });
+      const idSummary=[...idGroups.values()].sort((a,b)=>a.id.localeCompare(b.id,undefined,{numeric:true}));
+      const summaryBody=$id("deli-id-summary-body");
+      summaryBody.innerHTML=idSummary.map(g=>{
+        const dates=g.dates.filter(Boolean).sort();
+        const candidates=mappingsByBioId.get(g.id.toUpperCase())||[];
+        const candidateText=candidates.length?candidates.map(m=>
+          [m.employeeId,m.employeeName,m.deviceId,m.status,m.effectiveFrom+" to "+(m.effectiveTo||"open")].filter(Boolean).join(" · ")
+        ).join(" | "):"No biometric ID match in mappings";
+        return "<tr><td>"+esc(g.id)+"</td><td>"+esc([...g.names].join(" / ")||"Name not present in record")+"</td><td>"+
+          esc((dates[0]||"—")+" to "+(dates[dates.length-1]||"—"))+"</td><td>"+g.days+"</td><td>"+g.pairs+"</td><td>"+esc(candidateText)+"</td></tr>";
+      }).join("");
+      $id("deli-id-summary-note").textContent=idSummary.length+" unique biometric IDs found across "+rows.length+
+        " employee-day rows. The mapping candidate column checks biometric IDs across all configured devices and dates; it does not override device or effective-date validation.";
+      $id("deli-id-summary").hidden=false;
+      $id("deli-results").hidden=false;finishProgress(true,"All preview checks completed. No attendance or payroll data was written.");message("Preview completed. No attendance or payroll data was written.","success");
+      console.info("STIKI Deli preview", {period,records:records.length,abnormal:abnormal.length,statistics:stats.length,mappings:mappings.length,issueCount});
+    }catch(e){console.error(e);finishProgress(false,e.message||"Preview failed. Correct the issue and retry.");message(e.message||"Deli preview failed.","error");}
+    finally{btn.disabled=false;btn.textContent="Parse and validate preview";}
+  });
+}
+
+
+/* AUDIT LOGS */
+async function renderAuditPage() {
+  const token = readSession().token;
+  $("page-content").innerHTML = `
+    <section class="content-card">
+      <div class="section-heading"><div><h2>System activity</h2><p>Read-only record of administrative and system actions.</p></div>
+      <button class="secondary-button" id="refresh-audit" type="button">Refresh</button></div>
+      <div id="audit-summary" class="muted-copy"></div>
+      <div id="audit-log-list">Loading audit logs…</div>
+    </section>`;
+  async function loadAudit() {
+    const list = $("audit-log-list");
+    const summary = $("audit-summary");
+    list.textContent = "Loading audit logs…";
+    try {
+      const result = await callPayrollApi("listAuditLogs", { sessionToken: token, limit: 300 });
+      const logs = Array.isArray(result.logs) ? result.logs : [];
+      summary.textContent = `${logs.length} of ${Number(result.total) || logs.length} records shown${result.truncated ? " (newest 300)" : ""}.`;
+      if (!logs.length) { list.innerHTML = '<p class="muted-copy">No audit records found.</p>'; return; }
+      list.innerHTML = `<div class="audit-list">${logs.map((log,index) => {
+        let details = log.details || "";
+        try { if (typeof details === "string") details = JSON.stringify(JSON.parse(details), null, 2); }
+        catch (_) { /* retain raw details */ }
+        return `<details class="audit-row"${index === 0 ? " open" : ""}>
+          <summary><span class="audit-action">${escapeHtml(log.action || "SYSTEM EVENT")}</span>
+            <span class="audit-date">${escapeHtml(log.timestamp || "—")}</span></summary>
+          <div class="audit-meta">
+            <div><small>Actor</small><strong>${escapeHtml(log.actorUserId || "—")} · ${escapeHtml(log.actorRole || "—")}</strong></div>
+            <div><small>Entity</small><strong>${escapeHtml(log.entityType || "—")} · ${escapeHtml(log.entityId || "—")}</strong></div>
+            <div><small>Log ID</small><strong>${escapeHtml(log.logId || "—")}</strong></div>
+          </div>
+          <pre class="audit-details">${escapeHtml(details || "No additional details.")}</pre>
+        </details>`;
+      }).join("")}</div>`;
+    } catch (error) {
+      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load audit logs.")}</p>`;
+      summary.textContent = "";
+    }
+  }
+  $("refresh-audit").addEventListener("click", loadAudit);
+  await loadAudit();
+}
+
+
+/* BUSINESS SETTINGS */
+async function renderBusinessSettingsPage() {
+  const token = readSession().token;
+  const page = $("page-content");
+  page.innerHTML = '<section class="content-card"><p>Loading business operating schedule…</p></section>';
+  const days = [
+    ["monday","Monday"],["tuesday","Tuesday"],["wednesday","Wednesday"],
+    ["thursday","Thursday"],["friday","Friday"],["saturday","Saturday"],["sunday","Sunday"]
+  ];
+  const defaults = {
+    monday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    tuesday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    wednesday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    thursday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    friday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    saturday:{open:true,openTime:"08:00",closeTime:"17:00"},
+    sunday:{open:false,openTime:"08:00",closeTime:"17:00"}
+  };
+  const today = new Date();
+  const localDate = new Date(today.getTime()-today.getTimezoneOffset()*60000).toISOString().slice(0,10);
+  let result;
+  try {
+    result = await callPayrollApi("getBusinessOperatingSchedule", {sessionToken:token});
+  } catch(error) {
+    page.innerHTML = '<section class="content-card"><p class="auth-message error">'+escapeHtml(error.message || "Could not load Business Settings.")+'</p></section>';
+    return;
+  }
+  const current = (Array.isArray(result.history) && result.history.length ? result.history[0] : null) || result.current || null;
+  const schedule = current && current.days ? current.days : defaults;
+  const effectiveFrom = current && current.effectiveFrom ? current.effectiveFrom : localDate;
+  const rows = days.map(([key,label]) => {
+    const item = schedule[key] || defaults[key];
+    return '<div class="business-day-row" data-day="'+key+'">'+
+      '<label class="business-day-toggle"><input type="checkbox" name="'+key+'Open" '+(item.open?'checked':'')+'> <strong>'+label+'</strong></label>'+
+      '<label>Opens <input type="time" name="'+key+'OpenTime" value="'+escapeHtml(item.openTime || "08:00")+'" '+(!item.open?'disabled':'')+'></label>'+
+      '<label>Closes <input type="time" name="'+key+'CloseTime" value="'+escapeHtml(item.closeTime || "17:00")+'" '+(!item.open?'disabled':'')+'></label>'+
+      '<span class="business-day-status">'+(item.open?'Open':'Closed')+'</span></div>';
+  }).join("");
+  const history = Array.isArray(result.history) ? result.history : [];
+  page.innerHTML = `
+    <section class="content-card business-settings-tabs"><div class="business-settings-tab-row">
+      <button type="button" class="secondary-button active" data-business-tab="schedule">Operating Schedule</button>
+      <button type="button" class="secondary-button" data-business-tab="holidays">Holiday Settings</button>
+    </div></section>
+    <section class="content-card">
+      <div class="section-heading"><div><h2>Business operating schedule</h2>
+        <p>Set the days and hours the business normally operates. These are business-level reference hours, not individual employee shifts.</p></div></div>
+      <div class="settings-note"><strong>Attendance interpretation only</strong><p>These settings help the importer distinguish business-closed days from days requiring attendance review. They do not automatically determine employee lateness, absence, undertime, overtime, paid breaks, or payroll.</p></div>
+      <form id="business-operating-schedule-form">
+        <div class="business-schedule-meta">
+          <div><label for="business-effective-from">Effective from</label><input id="business-effective-from" name="effectiveFrom" type="date" value="${escapeHtml(effectiveFrom)}" required></div>
+          <div><label>Time zone</label><input type="text" value="Asia/Manila" readonly></div>
+        </div>
+        <div class="business-days-list">${rows}</div>
+        <div class="settings-actions"><button class="primary-button" id="save-business-schedule" type="submit">Save operating schedule</button>
+          <span class="form-help">Saving a new effective date preserves earlier schedule versions.</span></div>
+        <p id="business-settings-message" class="auth-message" role="status" hidden></p>
+      </form>
+    </section>
+    <section class="content-card"><h2>Schedule history</h2><p class="muted-copy">Previously saved effective-dated business schedules.</p>
+      <div class="business-schedule-history">${history.length ? history.map(item=>'<div class="business-history-row"><strong>Effective '+escapeHtml(item.effectiveFrom)+'</strong><span>'+escapeHtml(item.summary || "")+'</span></div>').join("") : '<p class="muted-copy">No saved schedule versions yet.</p>'}</div>
+    </section>`;
+  page.querySelectorAll("[data-business-tab]").forEach(button => button.addEventListener("click", () => {
+    if (button.dataset.businessTab === "holidays") renderHolidaySettingsPage();
+  }));
+  const form = $("business-operating-schedule-form");
+  form.querySelectorAll('input[type="checkbox"]').forEach(input => input.addEventListener("change", () => {
+    const row = input.closest(".business-day-row");
+    row.querySelectorAll('input[type="time"]').forEach(field => field.disabled = !input.checked);
+    row.querySelector(".business-day-status").textContent = input.checked ? "Open" : "Closed";
+  }));
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = $("save-business-schedule"), note = $("business-settings-message");
+    const payload = {sessionToken:token,effectiveFrom:form.elements.effectiveFrom.value,days:{}};
+    days.forEach(([key]) => {
+      payload.days[key] = {
+        open:form.elements[key+"Open"].checked,
+        openTime:form.elements[key+"OpenTime"].value,
+        closeTime:form.elements[key+"CloseTime"].value
+      };
+    });
+    if (!payload.effectiveFrom) { note.textContent="Choose an effective date.";note.className="auth-message error";note.hidden=false;return; }
+    if (!confirm("Save these business operating hours? The change will affect attendance previews for dates on or after the effective date.")) return;
+    button.disabled=true;button.textContent="Saving…";note.hidden=true;
+    try {
+      await callPayrollApi("saveBusinessOperatingSchedule",payload);
+      note.textContent="Business operating schedule saved.";note.className="auth-message success";note.hidden=false;
+      const refreshed = await callPayrollApi("getBusinessOperatingSchedule",{sessionToken:token});
+      const historyBox = page.querySelector(".business-schedule-history");
+      if (historyBox) historyBox.innerHTML = (refreshed.history || []).map(item=>'<div class="business-history-row"><strong>Effective '+escapeHtml(item.effectiveFrom)+'</strong><span>'+escapeHtml(item.summary || "")+'</span></div>').join("") || '<p class="muted-copy">No saved schedule versions yet.</p>';
+    } catch(error) {
+      note.textContent=error.message || "The schedule could not be saved.";note.className="auth-message error";note.hidden=false;
+    } finally { button.disabled=false;button.textContent="Save operating schedule"; }
+  });
+}
+
+
+/* HOLIDAY SETTINGS */
+async function renderHolidaySettingsPage() {
+  const token = readSession().token, page = $("page-content");
+  page.innerHTML = `
+    <section class="content-card"><div class="business-settings-tab-row">
+      <button type="button" class="secondary-button" data-business-tab="schedule">Operating Schedule</button>
+      <button type="button" class="secondary-button active" data-business-tab="holidays">Holiday Settings</button>
+    </div></section>
+    <section class="content-card">
+      <div class="section-heading"><div><h2>Holiday calendar</h2>
+        <p>Manage Philippine holidays used as attendance and payroll reference data. Holiday classification does not determine business closure or employee attendance.</p></div>
+        <button type="button" class="secondary-button" id="seed-holiday-calendar">Load supplied 2026–2027 calendar</button>
+      </div>
+      <form id="holiday-form" class="holiday-form">
+        <label for="holiday-date">Holiday date</label><input id="holiday-date" name="holidayDate" type="date" required>
+        <label for="holiday-name">Holiday name</label><input id="holiday-name" name="holidayName" maxlength="120" required>
+        <label for="holiday-type">Classification</label><select id="holiday-type" name="holidayType"><option value="REGULAR">Regular</option><option value="SPECIAL">Special</option></select>
+        <label for="holiday-region">Region</label><input id="holiday-region" name="region" value="PH" maxlength="40" required>
+        <div class="settings-actions"><button class="primary-button" type="submit" id="save-holiday">Save holiday</button><button class="secondary-button" type="button" id="clear-holiday-form">Clear</button></div>
+        <p id="holiday-message" class="auth-message" role="status" hidden></p>
+      </form>
+    </section>
+    <section class="content-card"><div class="section-heading"><div><h2>Saved holidays</h2><p class="muted-copy">Edit a record by selecting it. Inactive records remain in history.</p></div><button type="button" class="secondary-button" id="refresh-holidays">Refresh</button></div><div id="holiday-list">Loading holidays…</div></section>`;
+  page.querySelector('[data-business-tab="schedule"]').addEventListener("click", () => renderBusinessSettingsPage());
+  const form = $("holiday-form"), note = $("holiday-message"), list = $("holiday-list");
+  function message(text, type) { note.textContent=text;note.className="auth-message "+type;note.hidden=false; }
+  function clearForm() { form.reset();$("holiday-region").value="PH";$("holiday-type").value="REGULAR"; }
+  async function load() {
+    list.textContent="Loading holidays…";
+    try {
+      const result=await callPayrollApi("listHolidays",{sessionToken:token});
+      const holidays=Array.isArray(result.holidays)?result.holidays:[];
+      list.innerHTML=holidays.length ? '<div class="holiday-table-wrap"><table class="holiday-table"><thead><tr><th>Date</th><th>Holiday</th><th>Type</th><th>Region</th><th>Status</th><th>Actions</th></tr></thead><tbody>'+holidays.map(h=>'<tr><td>'+escapeHtml(h.holidayDate)+'</td><td>'+escapeHtml(h.holidayName)+'</td><td>'+escapeHtml(h.holidayType)+'</td><td>'+escapeHtml(h.region||"PH")+'</td><td>'+escapeHtml(h.status)+'</td><td><button type="button" class="secondary-button" data-edit-holiday="'+escapeHtml(h.holidayId)+'">Edit</button> '+(h.status==="ACTIVE" ? '<button type="button" class="secondary-button" data-deactivate-holiday="'+escapeHtml(h.holidayId)+'">Deactivate</button>':'')+'</td></tr>').join("")+'</tbody></table></div>' : '<p class="muted-copy">No holiday records yet. Load the supplied calendar to begin.</p>';
+      list.querySelectorAll("[data-edit-holiday]").forEach(button=>button.addEventListener("click",()=>{
+        const h=holidays.find(item=>item.holidayId===button.dataset.editHoliday);if(!h)return;
+        $("holiday-date").value=h.holidayDate;$("holiday-name").value=h.holidayName;$("holiday-type").value=h.holidayType;$("holiday-region").value=h.region||"PH";
+        form.dataset.holidayId=h.holidayId; $("save-holiday").textContent="Update holiday"; form.scrollIntoView({behavior:"smooth",block:"start"});
+      }));
+      list.querySelectorAll("[data-deactivate-holiday]").forEach(button=>button.addEventListener("click",async()=>{
+        if(!confirm("Deactivate this holiday record? It will remain in history."))return;
+        try{await callPayrollApi("deactivateHoliday",{sessionToken:token,holidayId:button.dataset.deactivateHoliday});await load();}
+        catch(error){message(error.message||"Could not deactivate holiday.","error");}
+      }));
+    } catch(error) { list.innerHTML='<p class="auth-message error">'+escapeHtml(error.message||"Could not load holidays.")+'</p>'; }
+  }
+  $("clear-holiday-form").addEventListener("click",()=>{clearForm();delete form.dataset.holidayId;$("save-holiday").textContent="Save holiday";note.hidden=true;});
+  $("refresh-holidays").addEventListener("click",load);
+  form.addEventListener("submit",async event=>{
+    event.preventDefault();const payload={sessionToken:token,holidayId:form.dataset.holidayId||"",holidayDate:$("holiday-date").value,holidayName:$("holiday-name").value.trim(),holidayType:$("holiday-type").value,region:$("holiday-region").value.trim()};
+    const button=$("save-holiday");button.disabled=true;
+    try{await callPayrollApi("saveHoliday",payload);message("Holiday saved.","success");clearForm();delete form.dataset.holidayId;button.textContent="Save holiday";await load();}
+    catch(error){message(error.message||"Could not save holiday.","error");}
+    finally{button.disabled=false;}
+  });
+  $("seed-holiday-calendar").addEventListener("click",async()=>{
+    if(!confirm("Load the supplied Philippine holiday calendar for 2026–2027? Existing records will not be overwritten."))return;
+    const button=$("seed-holiday-calendar");button.disabled=true;
+    try{const result=await callPayrollApi("seedPhilippineHolidayCalendar",{sessionToken:token});message("Calendar loaded. "+result.inserted+" added; "+result.existing+" already existed.","success");await load();}
+    catch(error){message(error.message||"Could not load calendar.","error");}
+    finally{button.disabled=false;}
+  });
+  await load();
+}
+
+/* PAGE RENDERING */
+function renderPage(page) {
+  const allowed = menuItems.find(item => item.id === page && item.roles.includes(roleOf(activeUser)));
+  if (!allowed) page = "overview";
+  activePage = page;
+  const [heading, description] = pageCopy[page] || pageCopy.overview;
+  $("page-title").textContent = heading;
+  $("page-description").textContent = description;
+  $("breadcrumb-current").textContent = heading;
+  document.querySelectorAll(".nav-link").forEach(link => link.classList.toggle("active", link.dataset.page === page));
+  const name = displayName(activeUser, activeFirebaseUser);
+  const role = roleOf(activeUser);
+  const employeeId = activeUser?.employeeId || activeUser?.Employee_ID || activeUser?.employee_id || "Not provided";
+  const email = activeUser?.email || activeUser?.Email || activeFirebaseUser?.email || "Not provided";
+
+  if (page === "overview") {
+    $("page-content").innerHTML = `
+      <section class="welcome-panel"><div><p class="eyebrow">YOUR WORKSPACE</p>
+        <h2>Welcome back, ${escapeHtml(name.split(" ")[0])}.</h2>
+        <p>Here’s your STIKI Payroll workspace. Choose a section from the menu to get started.</p></div>
+        <div class="welcome-art" aria-hidden="true"><span>STIKI</span><b>WORK<br>TOGETHER</b></div></section>
+      <div class="section-heading"><div><h2>Quick access</h2><p>Open a workspace module</p></div></div>
+      <section class="quick-grid">${menuItems.filter(item => item.roles.includes(role) && item.id !== "overview").slice(0,6).map(item =>
+        `<button class="quick-card" type="button" data-page="${item.id}"><span class="quick-icon">${item.icon}</span><strong>${escapeHtml(item.label)}</strong><small>Open section <span aria-hidden="true">↗</span></small></button>`
+      ).join("")}</section>
+      <section class="info-panel"><div class="info-symbol">i</div><div><strong>Workspace foundation</strong>
+        <p>Your sign-in and role authorization are connected. Individual modules will be activated as their backend workflows are implemented.</p></div></section>`;
+  } else if (page === "profile") {
+    $("page-content").innerHTML = `
+      <section class="content-card profile-card"><div class="profile-avatar large">${escapeHtml(initials(name))}</div>
+        <div><p class="eyebrow">ACCOUNT DETAILS</p><h2>${escapeHtml(name)}</h2><span class="role-pill">${escapeHtml(role)}</span></div></section>
+      <section class="content-card"><h3>Personal information</h3><div class="detail-grid">
+        <div><small>Email address</small><strong>${escapeHtml(email)}</strong></div>
+        <div><small>Employee ID</small><strong>${escapeHtml(employeeId)}</strong></div>
+        <div><small>Access role</small><strong>${escapeHtml(role)}</strong></div>
+        <div><small>Session</small><strong>Active in this browser tab</strong></div>
+      </div></section>`;
+  } else if (page === "employees") {
+    renderEmployeesPage().catch(error => $("page-content").innerHTML =
+      `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Employees.")}</p></section>`);
+  } else if (page === "accounts") {
+    renderAccountsPage().catch(error => $("page-content").innerHTML =
+      `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open User Accounts.")}</p></section>`);
+  } else if (page === "biometric-mapping") {
+    renderBiometricMappingPage().catch(error => $("page-content").innerHTML =
+      `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Biometric Device Mapping.")}</p></section>`);
+  } else if (page === "deli-import") {
+    renderDeliAttendanceImportPage().catch(error => $("page-content").innerHTML = `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Deli Attendance Import.")}</p></section>`);
+  } else if (page === "business-settings") {
+    renderBusinessSettingsPage().catch(error => $("page-content").innerHTML =
+      '<section class="content-card"><p class="auth-message error">'+escapeHtml(error.message || "Unable to open Business Settings.")+'</p></section>');
+  } else if (page === "audit") {
+    renderAuditPage().catch(error => $("page-content").innerHTML =
+      `<section class="content-card"><p class="auth-message error">${escapeHtml(error.message || "Unable to open Audit Logs.")}</p></section>`);
+  } else {
+    $("page-content").innerHTML = `<section class="module-placeholder"><div class="module-placeholder-icon">${allowed.icon}</div>
+      <p class="eyebrow">STIKI WORKSPACE MODULE</p><h2>${escapeHtml(heading)}</h2>
+      <p>${escapeHtml(description)} The dashboard navigation and role visibility are ready; this module's data workflows will be connected in the next implementation phase.</p>
+      <span class="status-chip"><i></i>Module foundation</span></section>`;
+  }
+}
+
+/* DASHBOARD + LOGIN */
+function showDashboard(user, firebaseUser) {
+  const role = roleOf(user);
+  if (!["DEVELOPER","ADMIN","EMPLOYEE"].includes(role)) {
+    clearSession();
+    showMessage("Your STIKI account role is not recognized. Please contact the administrator.", "error");
+    return;
+  }
+  activeUser = user; activeFirebaseUser = firebaseUser;
+  loginView.hidden = true; dashboardView.hidden = false;
+  const name = displayName(user, firebaseUser);
+  $("sidebar-name").textContent = name;
+  $("sidebar-role").textContent = role;
+  $("profile-initials").textContent = initials(name);
+  $("topbar-user-name").textContent = name;
+  $("topbar-user-role").textContent = role;
+  if ($("topbar-avatar")) $("topbar-avatar").textContent = initials(name);
+  renderNavigation(role); renderPage("overview");
+}
+function showLogin() {
+  dashboardView.hidden = true; loginView.hidden = false;
+  activeUser = null; activeFirebaseUser = null;
+}
+
+/* NAVIGATION EVENTS */
+$("sidebar-nav").addEventListener("click", event => {
+  const button = event.target.closest("[data-page]");
+  if (button) { renderPage(button.dataset.page); $("app-shell").classList.remove("sidebar-open"); }
+});
+$("page-content").addEventListener("click", async event => {
+  const pageButton = event.target.closest("[data-page]");
+  if (pageButton) { renderPage(pageButton.dataset.page); return; }
+  const button = event.target.closest("[data-account-action]");
+  if (!button) return;
+  const targetUserId = button.dataset.userId;
+  if (!targetUserId) return;
+  let action;
+  const payload = { targetUserId };
+  if (button.dataset.accountAction === "reset") {
+    if (!confirm("Send a Firebase password-reset email and revoke this user's STIKI sessions?")) return;
+    action = "resetUserPassword";
+  } else if (button.dataset.accountAction === "status") {
+    const status = button.dataset.status;
+    if (!confirm((status === "ACTIVE" ? "Activate" : "Deactivate") + " this account?")) return;
+    action = "setUserStatus"; payload.status = status;
+  } else return;
+  button.disabled = true;
+  try { payload.sessionToken = readSession().token; await callPayrollApi(action, payload); await renderAccountsPage(); }
+  catch (error) { alert(error.message || "The account action could not be completed."); button.disabled = false; }
+});
+
+/* MOBILE NAVIGATION */
+$("mobile-menu-button").addEventListener("click", () => $("app-shell").classList.toggle("sidebar-open"));
+$("sidebar-scrim").addEventListener("click", () => $("app-shell").classList.remove("sidebar-open"));
+
+/* SIGN OUT */
+$("sign-out-button").addEventListener("click", async () => {
+  const session = readSession();
+  try { if (session.token) await callPayrollApi("logout", { sessionToken: session.token }); }
+  catch (error) { console.warn("STIKI backend logout:", error.message); }
+  finally {
+    clearSession(); await signOut(auth).catch(error => console.warn("STIKI Firebase sign-out:", error));
+    showLogin(); $("app-shell").classList.remove("sidebar-open");
+    showMessage("You have signed out of STIKI Payroll.", "success");
+  }
+});
+
+/* SIGN IN */
+if (form) form.addEventListener("submit", async event => {
+  event.preventDefault();
+  const email = emailInput.value.trim(), password = passwordInput.value;
+  if (!email || !password) { showMessage("Enter your email address and password.", "error"); return; }
+  if (password.length < 6 || password.length > 12) { showMessage("Your password must be 6 to 12 characters.", "error"); return; }
+  signInButton.disabled = true; signInButton.textContent = "Signing in…"; message.hidden = true;
+  try {
+    const credential = await signInWithEmailAndPassword(auth, email, password);
+    await reload(credential.user);
+    if (!credential.user.emailVerified) {
+      await sendEmailVerification(credential.user); await signOut(auth);
+      showMessage("Your email is not verified yet. We've sent a verification link. Check your inbox and spam folder, then return here to sign in.", "success");
+      return;
+    }
+    const payrollSession = await authenticateWithPayroll(credential.user);
+    saveSession(payrollSession); showDashboard(payrollSession.user || {}, credential.user);
+  } catch (error) {
+    showMessage(error.code ? friendlyAuthError(error) : (error.message || "Payroll authorization could not be completed. Please try again or contact the administrator."), "error");
+    console.warn("STIKI Payroll sign-in:", error.code || error.message);
+    await signOut(auth).catch(() => {});
+  } finally { signInButton.disabled = false; signInButton.textContent = "Sign in"; }
+});
+
+/* PASSWORD RESET */
+forgotButton.addEventListener("click", async () => {
+  const email = emailInput.value.trim();
+  if (!email) { showMessage("Enter your email address first, then select Forgot password.", "error"); return; }
+  forgotButton.disabled = true;
+  try {
+    await sendPasswordResetEmail(auth, email);
+    showMessage("If an account exists for that address, a password-reset email has been sent. Check your inbox and spam folder.", "success");
+  } catch (error) {
+    showMessage(friendlyAuthError(error), "error");
+    console.warn("STIKI password reset:", error.code || error.message);
+  } finally { forgotButton.disabled = false; }
+});
+
+/* BACKEND HEALTH */
+async function checkBackend() {
+  const status = $("system-status"), detail = $("system-detail"), dot = $("status-dot");
+  if (!status || !detail || !dot) return;
+  try {
+    const result = await callPayrollApi("health");
+    if (result.status !== "online") throw new Error("Unexpected health response.");
+    status.textContent = "Backend online";
+    detail.textContent = result.databaseConfigured ? "Google Sheets database configured" : "Database configuration needed";
+    dot.classList.add("online"); dot.classList.remove("offline");
+  } catch (error) {
+    status.textContent = "Backend connection unavailable";
+    detail.textContent = "Check the Apps Script web app configuration.";
+    dot.classList.add("offline"); dot.classList.remove("online");
+    console.warn("STIKI Payroll backend health check:", error);
+  }
+}
+
+/* FIREBASE AUTH RESTORATION */
+onAuthStateChanged(auth, async firebaseUser => {
+  console.info("STIKI Firebase auth state:", firebaseUser ? "signed in" : "signed out");
+  if (!firebaseUser) { clearSession(); showLogin(); return; }
+  const session = readSession();
+  if (!session.token) { showLogin(); return; }
+  try {
+    const result = await validatePayrollSession(session.token);
+    const verifiedUser = result.user;
+    if (!verifiedUser || !verifiedUser.userId || !verifiedUser.role) {
+      throw new Error("Backend returned an incomplete session identity.");
+    }
+    saveSession({ token:session.token, expiresAt:session.expiresAt, user:verifiedUser });
+    showDashboard(verifiedUser, firebaseUser);
+  } catch (error) {
+    console.warn("STIKI session validation failed:", error.message);
+    clearSession();
+    await signOut(auth).catch(signOutError => console.warn("STIKI Firebase sign-out after invalid session:", signOutError));
+    showLogin();
+    showMessage("Your STIKI session is no longer valid. Please sign in again.", "error");
+  }
+});
+
+/* INITIALIZATION */
+checkBackend();
+</script>
