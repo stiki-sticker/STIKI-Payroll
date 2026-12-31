@@ -733,7 +733,12 @@ async function renderDeliAttendanceImportPage() {
             source:{sheet:sn,row:rr+1,blockStartColumn:start+1,dateCell:cellSource(sn,rr,start,row[start])}});
         }
         const summaryRow=rows[7]||[];
-        out.push({id,name,department,days:daily,summary:{raw:summaryRow.slice(start,start+15),
+        out.push({id,name,department,days:daily,summary:{
+          absence:summaryRow[start],leave:summaryRow[start+1],trip:summaryRow[start+2],
+          workDays:summaryRow[start+4],overtimeNormal:summaryRow[start+5],
+          overtimeSpecial:summaryRow[start+7],lateTimes:summaryRow[start+8],
+          lateMinutes:summaryRow[start+9],earlyTimes:summaryRow[start+11],
+          earlyMinutes:summaryRow[start+13],raw:summaryRow.slice(start,start+15),
           source:{sheet:sn,row:8,blockStartColumn:start+1,cells:summaryRow.slice(start,start+15).map((v,c)=>cellSource(sn,7,start+c,v))}},
           source:{sheet:sn,identityRow:5,blockStartColumn:start+1}});
       });
