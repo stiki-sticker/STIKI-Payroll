@@ -1010,6 +1010,9 @@ async function renderDeliAttendanceImportPage() {
       const operatingScheduleForDate=date=>{let selected=null;for(const item of operatingScheduleHistory){if(item.effectiveFrom<=date)selected=item;else break;}return selected;} 
       const scheduleResult=await callPayrollApi("listWorkSchedules",{sessionToken:token,fromDate:period.start,toDate:period.end});
       const workSchedules=Array.isArray(scheduleResult.schedules)?scheduleResult.schedules:[];
+      const holidayResult=await callPayrollApi("listHolidays",{sessionToken:token});
+      const holidayRecords=Array.isArray(holidayResult.holidays)?holidayResult.holidays:[];
+      const activePhilippineHolidays=holidayRecords.filter(item=>String(item.status||"").toUpperCase()==="ACTIVE"&&String(item.region||"PH").trim().toUpperCase()==="PH"&&/^\\d{4}-\\d{2}-\\d{2}$/.test(String(item.holidayDate||"")));
       const eventEmployeeIds=[...new Set(mappings
         .filter(m=>String(m.deviceId||"").trim().toUpperCase()===device.toUpperCase())
         .map(m=>String(m.employeeId||"").trim().toUpperCase()).filter(Boolean))];
@@ -1062,7 +1065,9 @@ async function renderDeliAttendanceImportPage() {
         stikiEventIndex.get(key).push(event);
       });
       const scheduleIndex=new Map();
-      workSchedules.forEach(entry=>scheduleIndex.set(String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate,entry));
+      workSchedules.forEach(entry=>{const key=String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate;if(!scheduleIndex.has(key))scheduleIndex.set(key,[]);scheduleIndex.get(key).push(entry);});
+      const holidayIndex=new Map();
+      activePhilippineHolidays.forEach(item=>{const key=String(item.holidayDate);if(!holidayIndex.has(key))holidayIndex.set(key,[]);holidayIndex.get(key).push(item);});
       const mappingByEmployee=new Map();
       mappings.filter(m=>String(m.deviceId||"").trim().toUpperCase()===device.toUpperCase()).forEach(m=>{
         const key=String(m.employeeId||"").toUpperCase();if(!mappingByEmployee.has(key))mappingByEmployee.set(key,[]);mappingByEmployee.get(key).push(m);
@@ -1139,7 +1144,9 @@ async function renderDeliAttendanceImportPage() {
         if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable or malformed punch cell");
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
         const employeeId=mapped?String(mapped.employeeId||"").toUpperCase():"";
-        const schedule=employeeId?scheduleIndex.get(employeeId+"|"+r.date):null;
+        const scheduleCandidates=employeeId?(scheduleIndex.get(employeeId+"|"+r.date)||[]):[];
+        const schedule=scheduleCandidates.length===1?scheduleCandidates[0]:null;
+        const holidayContext=holidayIndex.get(r.date)||[];
         const shiftRaw=shiftCell?shiftCell.cell.raw:"";
         const hasShiftIndicator=shiftRaw!==null&&shiftRaw!==undefined&&text(shiftRaw)!=="";
         const scheduleContextComparison={
@@ -1148,12 +1155,16 @@ async function renderDeliAttendanceImportPage() {
           shiftSettingCell:shiftCell&&shiftCell.cell&&shiftCell.cell.source?shiftCell.cell.source.cell:"",
           hasShiftIndicator,
           schedulePresent:!!schedule,
+          duplicateScheduleCount:scheduleCandidates.length>1?scheduleCandidates.length:0,
+          duplicateScheduleRecords:scheduleCandidates.length>1?scheduleCandidates.map(item=>({scheduleId:item.scheduleId||"",status:item.status||"",dayType:item.dayType||"",shiftId:item.shiftId||"",notes:item.notes||""})):[],
           scheduleStatus:schedule?String(schedule.status||"").toUpperCase():"",
           scheduleDayType:schedule?String(schedule.dayType||"").toUpperCase():"",
           shiftId:schedule&&schedule.shift?schedule.shift.shiftId||"":"",
-          classification:!shiftCell?"NO_SHIFT_SETTING_CELL":!schedule?"NO_DATED_STIKI_SCHEDULE":String(schedule.status||"").toUpperCase()!=="ACTIVE"?"STIKI_SCHEDULE_INACTIVE":hasShiftIndicator?(["REST","OFF"].includes(String(schedule.dayType||"").toUpperCase())?"INDICATOR_WITH_REST_OFF":"INDICATOR_WITH_ACTIVE_SCHEDULE"):(String(schedule.dayType||"").toUpperCase()==="WORK"?"BLANK_WITH_WORK_SCHEDULE":"BLANK_WITH_NONWORK_SCHEDULE")
+          classification:scheduleCandidates.length>1?"DUPLICATE_DATED_STIKI_SCHEDULES":!shiftCell?"NO_SHIFT_SETTING_CELL":!schedule?"NO_DATED_STIKI_SCHEDULE":String(schedule.status||"").toUpperCase()!=="ACTIVE"?"STIKI_SCHEDULE_INACTIVE":hasShiftIndicator?(["REST","OFF"].includes(String(schedule.dayType||"").toUpperCase())?"INDICATOR_WITH_REST_OFF":"INDICATOR_WITH_ACTIVE_SCHEDULE"):(String(schedule.dayType||"").toUpperCase()==="WORK"?"BLANK_WITH_WORK_SCHEDULE":"BLANK_WITH_NONWORK_SCHEDULE")
         };
         if(r.sourceRowMissing)issues.push("No biometric attendance record for this employee-day");
+        if(scheduleCandidates.length>1)issues.push("Multiple dated STIKI schedule records exist for this employee-day; schedule context is ambiguous");
+        if(holidayContext.length>1)issues.push("Multiple active Philippine holiday records exist for this date; holiday context is ambiguous");
         if(scheduleContextComparison.classification==="INDICATOR_WITH_REST_OFF")issues.push("Deli shift-setting indicator exists on a STIKI REST/OFF date");
         if(scheduleContextComparison.classification==="BLANK_WITH_WORK_SCHEDULE")issues.push("Deli shift-setting cell is blank on a STIKI WORK date (blank meaning remains unknown)");
         if(hasShiftIndicator&&(!schedule||String(schedule.status||"").toUpperCase()!=="ACTIVE"))issues.push("Deli shift-setting indicator has no active dated STIKI schedule context");
@@ -1205,7 +1216,7 @@ async function renderDeliAttendanceImportPage() {
             }
           }
         }
-        return {...r,mapped,ab,timeCard,shiftCell,stat,stiki,stikiOccurrences,stikiSequenceIssues,stikiBiometricComparison,stikiTimeCardComparison,biometricTimeCardComparison,abnormalTimeCardComparisons,scheduleContextComparison,issues};
+        return {...r,mapped,ab,timeCard,shiftCell,stat,stiki,stikiOccurrences,stikiSequenceIssues,stikiBiometricComparison,stikiTimeCardComparison,biometricTimeCardComparison,abnormalTimeCardComparisons,scheduleContextComparison,holidayContext,issues};
       });
       updateProgress(90,"Preparing validation preview","Calculating summary counts and rendering employee-day results",4);
       const dayCount=new Set(rows.map(r=>r.id+"|"+r.date)).size,pairCount=rows.reduce((n,r)=>n+r.pairs.length,0);
@@ -1221,7 +1232,8 @@ async function renderDeliAttendanceImportPage() {
           abnormal:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,
           stiki:r.stiki||[],stikiOccurrences:r.stikiOccurrences||[],
           scheduleContext:r.scheduleContextComparison||null,
-          configuration:{mappings,workSchedules,operatingScheduleHistory,businessSettingsHistory:operatingScheduleHistory},
+      holidayReference:(r.holidayContext||[]).map(item=>({holidayId:item.holidayId,holidayDate:item.holidayDate,holidayName:item.holidayName,holidayType:item.holidayType,region:item.region,status:item.status})),
+          configuration:{mappings,workSchedules,operatingScheduleHistory,businessSettingsHistory:operatingScheduleHistory,holidayRecords:activePhilippineHolidays},
           comparisons:{biometricTimeCard:r.biometricTimeCardComparison||null,
             abnormalTimeCard:r.abnormalTimeCardComparisons||[],stikiSequenceIssues:r.stikiSequenceIssues||[],
             stikiBiometric:r.stikiBiometricComparison||null,stikiTimeCard:r.stikiTimeCardComparison||null},
@@ -1271,7 +1283,8 @@ async function renderDeliAttendanceImportPage() {
           const shiftNote=r.shiftCell?"Shift-setting raw code "+text(r.shiftCell.cell.raw)+" @ "+(r.shiftCell.cell.source&&r.shiftCell.cell.source.cell||"cell unavailable")+"; STIKI schedule "+(r.scheduleContextComparison&&r.scheduleContextComparison.schedulePresent?(r.scheduleContextComparison.scheduleStatus+" "+r.scheduleContextComparison.scheduleDayType+" "+(r.scheduleContextComparison.shiftId||"")):"not found")+"; context "+(r.scheduleContextComparison?r.scheduleContextComparison.classification:"not compared"):"No shift-setting cell";
           const statNote=r.stat?"Monthly stats — workdays "+text(r.stat.workdayActual)+", absence "+text(r.stat.absence)+", late "+text(r.stat.lateTimes)+"/"+text(r.stat.lateMinutes)+", early "+text(r.stat.earlyTimes)+"/"+text(r.stat.earlyMinutes):"No matching monthly statistic";
           const stikiNote=r.stiki&&r.stiki.length?"STIKI Daily Time (chronological): "+r.stiki.map(e=>e.eventType+" "+e.eventAt+" ["+(e.source||"source unavailable")+"]").join("; "):"No STIKI Daily Time events";
-          const notes=[abnormalNotes,cardNotes,crossNotes.join(" | "),shiftNote,statNote,stikiNote].filter(Boolean).join(" | ")||"—";
+          const holidayNote=r.holidayContext&&r.holidayContext.length?"Holiday reference (not an attendance decision): "+r.holidayContext.map(h=>h.holidayName+" ["+h.holidayType+", "+h.region+"]").join("; "):"No active Philippine holiday reference";
+          const notes=[abnormalNotes,cardNotes,crossNotes.join(" | "),shiftNote,statNote,stikiNote,holidayNote].filter(Boolean).join(" | ")||"—";
           const rawDetails=r.rawCells&&r.rawCells.length?r.rawCells.map(cell=>"Cell "+(cell.sheetCell||"unknown")+" (row "+cell.sheetRow+") | raw: "+cell.raw+" | parsed: "+(cell.times.join(", ")||"none")+" | unmatched: "+(cell.unmatchedTimes.join(", ")||"none")).join("\n"):"No non-empty punch cells in the Deli record.";
           const rawHtml='<details class="deli-raw"><summary>'+(r.rawCells?r.rawCells.length:0)+' source cell(s)</summary><pre>'+esc(rawDetails)+'</pre></details>';
           const previewKey=previewKeyByRow.get(r),savedDecision=existingResolutions.get(previewKey);
