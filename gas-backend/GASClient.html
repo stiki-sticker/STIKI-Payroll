@@ -1041,7 +1041,7 @@ async function renderDeliAttendanceImportPage() {
         if(r.sourceRowMissing)issues.push("No biometric attendance record for this employee-day");
         if(scheduleContextComparison.classification==="INDICATOR_WITH_REST_OFF")issues.push("Deli shift-setting indicator exists on a STIKI REST/OFF date");
         if(scheduleContextComparison.classification==="BLANK_WITH_WORK_SCHEDULE")issues.push("Deli shift-setting cell is blank on a STIKI WORK date (blank meaning remains unknown)");
-        if(scheduleContextComparison.classification==="INDICATOR_WITH_ACTIVE_SCHEDULE"&&!schedule)issues.push("Deli shift-setting indicator has no active dated STIKI schedule context");
+        if(hasShiftIndicator&&(!schedule||String(schedule.status||"").toUpperCase()!=="ACTIVE"))issues.push("Deli shift-setting indicator has no active dated STIKI schedule context");
         if(!timeCard)issues.push("No matching employee time-card day");
         if(timeCard&&r.pairs.length&&Object.values(timeCard.day.slots).every(v=>v===null||v===undefined||text(v)===""))issues.push("Biometric punches present but time-card slots are blank");
         if(timeCard&&stat){
@@ -1598,18 +1598,3 @@ onAuthStateChanged(auth, async firebaseUser => {
     const verifiedUser = result.user;
     if (!verifiedUser || !verifiedUser.userId || !verifiedUser.role) {
       throw new Error("Backend returned an incomplete session identity.");
-    }
-    saveSession({ token:session.token, expiresAt:session.expiresAt, user:verifiedUser });
-    showDashboard(verifiedUser, firebaseUser);
-  } catch (error) {
-    console.warn("STIKI session validation failed:", error.message);
-    clearSession();
-    await signOut(auth).catch(signOutError => console.warn("STIKI Firebase sign-out after invalid session:", signOutError));
-    showLogin();
-    showMessage("Your STIKI session is no longer valid. Please sign in again.", "error");
-  }
-});
-
-/* INITIALIZATION */
-checkBackend();
-</script>
