@@ -143,6 +143,38 @@ function dispatchApiAction_(action, body) {
     return handleAttendanceApiAction_(action, body);
   }
 
+  // Append-only administrator decisions for imported attendance exceptions.
+  const attendanceImportExceptionActions = [
+    "listAttendanceImportExceptions",
+    "resolveAttendanceImportException"
+  ];
+
+  if (attendanceImportExceptionActions.includes(action)) {
+    return handleAttendanceImportExceptionsApiAction_(action, body);
+  }
+
+  // Business-level operating schedule settings.
+  const businessSettingsActions = [
+    "getBusinessOperatingSchedule",
+    "saveBusinessOperatingSchedule"
+  ];
+
+  if (businessSettingsActions.includes(action)) {
+    return handleBusinessSettingsApiAction_(action, body);
+  }
+
+  // Admin-managed holiday reference calendar.
+  const holidaySettingsActions = [
+    "listHolidays",
+    "saveHoliday",
+    "deactivateHoliday",
+    "seedPhilippineHolidayCalendar"
+  ];
+
+  if (holidaySettingsActions.includes(action)) {
+    return handleHolidaySettingsApiAction_(action, body);
+  }
+
   // Shift definitions and employee assignments.
   const shiftActions = [
     "listShifts",
@@ -182,7 +214,9 @@ function dispatchApiAction_(action, body) {
     "getEmployeeFormOptions",
     "createEmployee",
     "getEmployeeForEdit",
-    "updateEmployee"
+    "updateEmployee",
+    "previewEmployeeRoster",
+    "commitEmployeeRoster"
   ];
 
   if (employeeActions.includes(action)) {
