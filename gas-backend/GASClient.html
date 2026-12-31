@@ -676,9 +676,9 @@ async function renderDeliAttendanceImportPage() {
   }
   function dateValue(value,period,dayHint) {
     if(value instanceof Date&&!isNaN(value.getTime()))return value.toISOString().slice(0,10);
-    const s=text(value),iso=s.match(/^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})/);
+    const s=text(value),iso=s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
     if(iso)return iso[1]+"-"+String(iso[2]).padStart(2,"0")+"-"+String(iso[3]).padStart(2,"0");
-    const n=Number(dayHint||s.match(/\\b(\\d{1,2})\\b/)?.[1]||s);
+    const n=Number(dayHint||s.match(/\b(\d{1,2})\b/)?.[1]||s);
     if(Number.isInteger(n)&&n>=1&&n<=31){
       const dates=datesOf(period),match=dates.find(d=>Number(d.slice(8,10))===n);
       return match||"";
@@ -712,7 +712,7 @@ async function renderDeliAttendanceImportPage() {
     return out;
   }
   function parseTimeCards(wb,period) {
-    const wanted=wb.SheetNames.filter(n=>/^(?:\\d+\\s*,|\\d+$)/.test(n.trim()));
+    const wanted=wb.SheetNames.filter(n=>/^(?:\d+\s*,|\d+$)/.test(n.trim()));
     if(!wanted.length)throw Error("Individual employee time-card worksheets were not found in Attendance Report.");
     const slots=[["beforeNoonIn",1],["beforeNoonOut",3],["afterNoonIn",6],["afterNoonOut",8],["overtimeIn",10],["overtimeOut",12]];
     const out=[],dates=datesOf(period);
@@ -725,7 +725,7 @@ async function renderDeliAttendanceImportPage() {
         const daily=[];
         for(let rr=12;rr<42;rr++){
           const row=rows[rr]||[],label=text(row[start]);if(!label)continue;
-          const day=Number(label.match(/^\\s*(\\d{1,2})/)?.[1]);const date=dates.find(d=>Number(d.slice(8,10))===day);
+          const day=Number(label.match(/^\s*(\d{1,2})/)?.[1]);const date=dates.find(d=>Number(d.slice(8,10))===day);
           if(!date)continue;
           const values={},sources={};
           slots.forEach(([key,offset])=>{values[key]=row[start+offset]??"";sources[key]=cellSource(sn,rr,start+offset,values[key]);});
