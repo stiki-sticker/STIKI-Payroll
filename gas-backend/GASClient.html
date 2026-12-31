@@ -497,8 +497,7 @@ async function renderBiometricMappingPage() {
           </div>
           ${active ? `<div class="mapping-row-actions"><button class="secondary-button" type="button" data-mapping-deactivate="${escapeHtml(item.mappingId)}">Deactivate</button></div>` : ""}
         </article>`;
-      }).join("")}</div>`;    } catch (error) {      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load mappings.")}</p>`;
-    }
+      }).join("")}</div>`;    } catch (error) {      list.innerHTML = `<p class="auth-message error">${escapeHtml(error.message || "Could not load mappings.")}</p>`;    }
   }
   $("biometric-mapping-form").addEventListener("submit", async event => {
     event.preventDefault();
@@ -997,8 +996,7 @@ async function renderDeliAttendanceImportPage() {
         const biometricTimeCardComparison=compareTimestampOccurrences(biometricOccurrences,timeCardOccurrences);
         const abnormalTimeCardComparisons=[];
         if(timeCard)ab.forEach(abnormalRow=>[["beforeNoonIn",4],["beforeNoonOut",5],["afterNoonIn",6],["afterNoonOut",7]].forEach(([key,cellIndex])=>{
-          const abnormalValue=abnormalRow[key],abnormalToken=timeOfDayToken(abnormalValue),cardValue=timeCard.day.slots[key],cardToken=timeOfDayToken(cardValue);
-          if(abnormalToken||cardToken)abnormalTimeCardComparisons.push({field:key,abnormalToken,cardToken,match:!!abnormalToken&&abnormalToken===cardToken,abnormalValue,cardValue,abnormalSource:abnormalRow.source&&abnormalRow.source.cells[cellIndex],timeCardSource:timeCard.day.slotSources[key]});
+          const abnormalValue=abnormalRow[key],abnormalToken=timeOfDayToken(abnormalValue),cardValue=timeCard.day.slots[key],cardToken=timeOfDayToken(cardValue);          if(abnormalToken||cardToken)abnormalTimeCardComparisons.push({field:key,abnormalToken,cardToken,match:!!abnormalToken&&abnormalToken===cardToken,abnormalValue,cardValue,abnormalSource:abnormalRow.source&&abnormalRow.source.cells[cellIndex],timeCardSource:timeCard.day.slotSources[key]});
         }));        if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
         if(timeCard&&biometricTimeCardComparison.unmatchedLeft.length)issues.push("Biometric timestamps not found in time-card slots ("+biometricTimeCardComparison.unmatchedLeft.length+")");
         if(timeCard&&biometricTimeCardComparison.unmatchedRight.length)issues.push("Time-card timestamp occurrences not found in biometric punches ("+biometricTimeCardComparison.unmatchedRight.length+")");
@@ -1073,14 +1071,24 @@ async function renderDeliAttendanceImportPage() {
           const who=r.mapped?r.mapped.employeeId+" — "+(r.mapped.employeeName||"Mapped employee"):"UNMATCHED";
           const pairs=r.pairs.map(x=>x.in+" → "+x.out).join("; ")||"No complete pair";
           const abnormalNotes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ");
-          const cardNotes=r.timeCard?Object.entries(r.timeCard.day.slots).map(([k,v])=>k+": "+(v instanceof Date?v.toISOString():text(v))).join("; ")+" | active time-card days: "+r.timeCard.activeDayCount:"No time-card row";
+          const cardNotes=r.timeCard?Object.entries(r.timeCard.day.slots).map(([k,v])=>k+" ["+(r.timeCard.day.slotSources[k]?.cell||"cell unavailable")+"]: "+(v instanceof Date?v.toISOString():text(v))).join("; ")+" | active time-card days: "+r.timeCard.activeDayCount:"No time-card row";
           const crossNotes=[];
-          if(r.timeCard){const comparison=r.biometricTimeCardComparison||{matched:[],unmatchedLeft:[],unmatchedRight:[]};crossNotes.push("Biometric ↔ time card exact occurrences: "+comparison.matched.length+" shared, "+comparison.unmatchedLeft.length+" biometric-only, "+comparison.unmatchedRight.length+" time-card-only; no tolerance applied");if(r.abnormalTimeCardComparisons&&r.abnormalTimeCardComparisons.length)crossNotes.push("Abnormal ↔ time card: "+r.abnormalTimeCardComparisons.filter(item=>item.match).length+"/"+r.abnormalTimeCardComparisons.length+" exact field matches");}
+          if(r.timeCard){
+            const comparison=r.biometricTimeCardComparison||{matched:[],unmatchedLeft:[],unmatchedRight:[]};
+            crossNotes.push("Biometric ↔ time card exact occurrences: "+comparison.matched.length+" shared, "+comparison.unmatchedLeft.length+" biometric-only, "+comparison.unmatchedRight.length+" time-card-only; no tolerance applied");
+            if(comparison.unmatchedLeft.length)crossNotes.push("Biometric-only: "+comparison.unmatchedLeft.map(item=>item.token+" @ "+(item.source?.cell||"source cell unavailable")).join(", "));
+            if(comparison.unmatchedRight.length)crossNotes.push("Time-card-only: "+comparison.unmatchedRight.map(item=>item.token+" @ "+item.slot+" "+(item.source?.cell||"source cell unavailable")).join(", "));
+            if(r.abnormalTimeCardComparisons&&r.abnormalTimeCardComparisons.length){
+              const mismatches=r.abnormalTimeCardComparisons.filter(item=>!item.match);
+              crossNotes.push("Abnormal ↔ time card: "+(r.abnormalTimeCardComparisons.length-mismatches.length)+"/"+r.abnormalTimeCardComparisons.length+" exact field matches");
+              if(mismatches.length)crossNotes.push("Abnormal mismatches: "+mismatches.map(item=>item.field+" "+(item.abnormalToken||"blank")+" @ "+(item.abnormalSource?.cell||"?")+" vs "+(item.cardToken||"blank")+" @ "+(item.timeCardSource?.cell||"?")).join(", "));
+            }
+          }
           const shiftNote=r.shiftCell?"Shift code: "+text(r.shiftCell.cell.raw):"No shift-setting cell";
           const statNote=r.stat?"Monthly stats — workdays "+text(r.stat.workdayActual)+", absence "+text(r.stat.absence)+", late "+text(r.stat.lateTimes)+"/"+text(r.stat.lateMinutes)+", early "+text(r.stat.earlyTimes)+"/"+text(r.stat.earlyMinutes):"No matching monthly statistic";
           const stikiNote=r.stiki&&r.stiki.length?"STIKI Daily Time: "+r.stiki.map(e=>e.eventType+" "+e.eventAt).join("; "):"No STIKI Daily Time events";
           const notes=[abnormalNotes,cardNotes,crossNotes.join(" | "),shiftNote,statNote,stikiNote].filter(Boolean).join(" | ")||"—";
-          const rawDetails=r.rawCells&&r.rawCells.length?r.rawCells.map(cell=>"Sheet row "+cell.sheetRow+" | raw: "+cell.raw+" | parsed: "+(cell.times.join(", ")||"none")+" | unmatched: "+(cell.unmatchedTimes.join(", ")||"none")).join("\n"):"No non-empty punch cells in the Deli record.";
+          const rawDetails=r.rawCells&&r.rawCells.length?r.rawCells.map(cell=>"Cell "+(cell.sheetCell||"unknown")+" (row "+cell.sheetRow+") | raw: "+cell.raw+" | parsed: "+(cell.times.join(", ")||"none")+" | unmatched: "+(cell.unmatchedTimes.join(", ")||"none")).join("\n"):"No non-empty punch cells in the Deli record.";
           const rawHtml='<details class="deli-raw"><summary>'+(r.rawCells?r.rawCells.length:0)+' source cell(s)</summary><pre>'+esc(rawDetails)+'</pre></details>';
           const previewKey=previewKeyFor(r),savedDecision=existingResolutions.get(previewKey);
           const decisionHtml=savedDecision?'<span class="deli-tag">'+esc(savedDecision.classification)+' · recorded</span>':(r.mapped&&r.issues.length?'<details class="deli-raw"><summary>Record decision</summary><label>Classification <select ><option value="">Choose…</option><option value="CONFIRMED_REST_DAY">Confirmed rest day</option><option value="CONFIRMED_HOLIDAY">Confirmed holiday</option><option value="MISSING_PUNCH">Missing punch</option><option value="EXPORT_ISSUE">Export issue</option><option value="ACCEPTED_WITH_EVIDENCE">Accepted with evidence</option><option value="OTHER">Other</option></select></label><textarea data-reason="'+previewKey+'" rows="2" placeholder="Reason / supporting context"></textarea><button class="secondary-button" type="button" data-resolve-key="'+esc(previewKey)+'">Save decision</button></details>':'—');
