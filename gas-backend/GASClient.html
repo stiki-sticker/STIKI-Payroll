@@ -678,6 +678,7 @@ async function renderDeliAttendanceImportPage() {
       shiftSetting:row.shiftCell?{date:row.shiftCell.cell.date,raw:row.shiftCell.cell.raw,
         source:compactEvidenceCell(row.shiftCell.cell.source)}:null,
       scheduleContext:row.scheduleContextComparison||null,
+      holidayReference:(row.holidayContext||[]).map(item=>({holidayId:item.holidayId,holidayDate:item.holidayDate,holidayName:item.holidayName,holidayType:item.holidayType,region:item.region,status:item.status})),
       stiki:(row.stiki||[]).map(event=>({employeeId:event.employeeId,eventType:event.eventType,
         eventAt:event.eventAt,workDate:event.workDate,source:event.source,eventId:event.eventId||""})),
       reconciliation:{
