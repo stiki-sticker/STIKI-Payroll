@@ -995,9 +995,15 @@ async function renderDeliAttendanceImportPage() {
         const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];
         const timeCard=timeCardIndex.get(r.id+"|"+r.date)||null,shiftCell=shiftIndex.get(r.id+"|"+r.date)||null,stat=mapped?statsIndex.get(String(mapped.biometricUserId||r.id))||null:null;
         const stikiEmployeeId=mapped?String(mapped.employeeId||"").toUpperCase():(String(r.id).startsWith("STIKI:")?String(r.id).slice(6).toUpperCase():"");
-        const stiki=(stikiEmployeeId?(stikiEventIndex.get(stikiEmployeeId+"|"+r.date)||[]):[]).slice().sort((a,b)=>new Date(a.eventAt).getTime()-new Date(b.eventAt).getTime());
+        const stiki=(stikiEmployeeId?(stikiEventIndex.get(stikiEmployeeId+"|"+r.date)||[]):[]).slice().sort((a,b)=>{
+          const left=Date.parse(a.eventAt),right=Date.parse(b.eventAt);
+          if(Number.isFinite(left)&&Number.isFinite(right))return left-right;
+          if(Number.isFinite(left))return -1;if(Number.isFinite(right))return 1;
+          return String(a.eventAt||"").localeCompare(String(b.eventAt||""));
+        });
         const stikiOccurrences=stiki.map((event,index)=>({token:eventTimeToken(event.eventAt),eventType:String(event.eventType||"").toUpperCase(),event,index:index+1,source:event.source||""})).filter(item=>item.token);
         const stikiSequenceIssues=[];
+        if(stikiOccurrences.length!==stiki.length)stikiSequenceIssues.push((stiki.length-stikiOccurrences.length)+" STIKI event(s) have unreadable timestamps");
         let priorEventType="";
         const allowedNext={ "":["TIME_IN"],"TIME_IN":["BREAK_START","TIME_OUT"],"BREAK_START":["BREAK_END"],"BREAK_END":["BREAK_START","TIME_OUT"],"TIME_OUT":[] };
         stiki.forEach((event,index)=>{const eventType=String(event.eventType||"").toUpperCase();if(!allowedNext[priorEventType]||!allowedNext[priorEventType].includes(eventType))stikiSequenceIssues.push("Event "+(index+1)+" "+eventType+" follows "+(priorEventType||"no prior event"));else priorEventType=eventType;});
