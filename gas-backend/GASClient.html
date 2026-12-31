@@ -932,13 +932,16 @@ async function renderDeliAttendanceImportPage() {
       const rows=records.map(r=>{
         const candidates=mappingIndex.get(device.toUpperCase()+"|"+r.id.toUpperCase())||[];
         const m=candidates.filter(x=>String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"").slice(0,10)<=r.date&&(!x.effectiveTo||String(x.effectiveTo).slice(0,10)>=r.date));
-        const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];\n        const timeCard=timeCardIndex.get(r.id+"|"+r.date)||null,shiftCell=shiftIndex.get(r.id+"|"+r.date)||null,stat=mapped?statsIndex.get(String(mapped.biometricUserId||r.id))||null:null,stiki= mapped?(stikiEventIndex.get(String(mapped.employeeId||"").toUpperCase()+"|"+r.date)||[]):[];
+        const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];
+        const timeCard=timeCardIndex.get(r.id+"|"+r.date)||null,shiftCell=shiftIndex.get(r.id+"|"+r.date)||null,stat=mapped?statsIndex.get(String(mapped.biometricUserId||r.id))||null:null,stiki= mapped?(stikiEventIndex.get(String(mapped.employeeId||"").toUpperCase()+"|"+r.date)||[]):[];
         if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
         if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable punch cell");
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
         const employeeId=mapped?String(mapped.employeeId||"").toUpperCase():"";
         const schedule=employeeId?scheduleIndex.get(employeeId+"|"+r.date):null;
-        if(r.sourceRowMissing)issues.push("No source row in Deli report");\n        if(!timeCard)issues.push("No matching employee time-card day");\n        if(timeCard&&r.pairs.length&&Object.values(timeCard.day.slots).every(v=>v===null||v===undefined||text(v)===""))issues.push("Biometric punches present but time-card slots are blank");
+        if(r.sourceRowMissing)issues.push("No source row in Deli report");
+        if(!timeCard)issues.push("No matching employee time-card day");
+        if(timeCard&&r.pairs.length&&Object.values(timeCard.day.slots).every(v=>v===null||v===undefined||text(v)===""))issues.push("Biometric punches present but time-card slots are blank");
         if(timeCard&&stat){
           const statisticActual=Number(String(stat.workdayRaw||"").split("/").pop().trim());
           const cardSummaryWorkDays=Number(timeCard.card.summary.workDays);
@@ -946,7 +949,8 @@ async function renderDeliAttendanceImportPage() {
             issues.push("Time-card and statistic monthly workday summaries differ");
           if(Number.isFinite(statisticActual)&&timeCard.activeDayCount!==statisticActual)
             issues.push("Daily time-card activity count differs from monthly statistic workdays ("+timeCard.activeDayCount+" vs "+statisticActual+")");
-        }\n        if(schedule&&String(schedule.status||"").toUpperCase()==="ACTIVE"){
+        }
+        if(schedule&&String(schedule.status||"").toUpperCase()==="ACTIVE"){
           const dayType=String(schedule.dayType||"").toUpperCase();
           if(dayType==="WORK"&&!r.pairs.length)issues.push("No punches on scheduled workday");
           if((dayType==="REST"||dayType==="OFF")&&r.pairs.length)issues.push("Punches on scheduled rest/off day");
@@ -987,7 +991,12 @@ async function renderDeliAttendanceImportPage() {
         body.insertAdjacentHTML("beforeend",chunk.map(r=>{
           const who=r.mapped?r.mapped.employeeId+" — "+(r.mapped.employeeName||"Mapped employee"):"UNMATCHED";
           const pairs=r.pairs.map(x=>x.in+" → "+x.out).join("; ")||"No complete pair";
-          const abnormalNotes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ");\n          const cardNotes=r.timeCard?Object.entries(r.timeCard.day.slots).map(([k,v])=>k+": "+(v instanceof Date?v.toISOString():text(v))).join("; ")+" | active time-card days: "+r.timeCard.activeDayCount:"No time-card row";\n          const shiftNote=r.shiftCell?"Shift code: "+text(r.shiftCell.cell.raw):"No shift-setting cell";\n          const statNote=r.stat?"Monthly stats — workdays "+text(r.stat.workdayActual)+", absence "+text(r.stat.absence)+", late "+text(r.stat.lateTimes)+"/"+text(r.stat.lateMinutes)+", early "+text(r.stat.earlyTimes)+"/"+text(r.stat.earlyMinutes):"No matching monthly statistic";\n          const stikiNote=r.stiki&&r.stiki.length?"STIKI Daily Time: "+r.stiki.map(e=>e.eventType+" "+e.eventAt).join("; "):"No STIKI Daily Time events";\n          const notes=[abnormalNotes,cardNotes,shiftNote,statNote,stikiNote].filter(Boolean).join(" | ")||"—";
+          const abnormalNotes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ");
+          const cardNotes=r.timeCard?Object.entries(r.timeCard.day.slots).map(([k,v])=>k+": "+(v instanceof Date?v.toISOString():text(v))).join("; ")+" | active time-card days: "+r.timeCard.activeDayCount:"No time-card row";
+          const shiftNote=r.shiftCell?"Shift code: "+text(r.shiftCell.cell.raw):"No shift-setting cell";
+          const statNote=r.stat?"Monthly stats — workdays "+text(r.stat.workdayActual)+", absence "+text(r.stat.absence)+", late "+text(r.stat.lateTimes)+"/"+text(r.stat.lateMinutes)+", early "+text(r.stat.earlyTimes)+"/"+text(r.stat.earlyMinutes):"No matching monthly statistic";
+          const stikiNote=r.stiki&&r.stiki.length?"STIKI Daily Time: "+r.stiki.map(e=>e.eventType+" "+e.eventAt).join("; "):"No STIKI Daily Time events";
+          const notes=[abnormalNotes,cardNotes,shiftNote,statNote,stikiNote].filter(Boolean).join(" | ")||"—";
           const rawDetails=r.rawCells&&r.rawCells.length?r.rawCells.map(cell=>"Sheet row "+cell.sheetRow+" | raw: "+cell.raw+" | parsed: "+(cell.times.join(", ")||"none")+" | unmatched: "+(cell.unmatchedTimes.join(", ")||"none")).join("\n"):"No non-empty punch cells in the Deli record.";
           const rawHtml='<details class="deli-raw"><summary>'+(r.rawCells?r.rawCells.length:0)+' source cell(s)</summary><pre>'+esc(rawDetails)+'</pre></details>';
           const previewKey=previewKeyFor(r),savedDecision=existingResolutions.get(previewKey);
