@@ -671,18 +671,90 @@ async function renderDeliAttendanceImportPage() {
     if(!out.length)throw Error("No punch records found in Employee Attendance Record.");
     return out;
   }
-  function parseAbnormal(wb) {
+  function cellSource(sheet,row,col,value) {
+    return {sheet,cell:XLSXLib.utils.encode_cell({r:row,c:col}),row:row+1,column:col+1,raw:value};
+  }
+  function dateValue(value,period,dayHint) {
+    if(value instanceof Date&&!isNaN(value.getTime()))return value.toISOString().slice(0,10);
+    const s=text(value),iso=s.match(/^(\\d{4})[-/](\\d{1,2})[-/](\\d{1,2})/);
+    if(iso)return iso[1]+"-"+String(iso[2]).padStart(2,"0")+"-"+String(iso[3]).padStart(2,"0");
+    const n=Number(dayHint||s.match(/\\b(\\d{1,2})\\b/)?.[1]||s);
+    if(Number.isInteger(n)&&n>=1&&n<=31){
+      const dates=datesOf(period),match=dates.find(d=>Number(d.slice(8,10))===n);
+      return match||"";
+    }
+    return "";
+  }
+  function parseAbnormal(wb,period) {
     const sn=wb.SheetNames.find(n=>/abnormal report/i.test(n));if(!sn)throw Error("Abnormal Report sheet not found.");
     const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
-    for(let i=4;i<rows.length;i++){const r=rows[i]||[],id=text(r[0]);let d=r[3];if(!id||!d)continue;
-      const date=d instanceof Date?d.toISOString().slice(0,10):text(d).slice(0,10);
-      out.push({id,date,late:text(r[8]),early:text(r[9]),remark:text(r[11])});}
+    for(let i=4;i<rows.length;i++){const r=rows[i]||[],id=text(r[0]);if(!id||!r[3])continue;
+      const date=dateValue(r[3],period);if(!date)continue;
+      out.push({id,name:text(r[1]),department:text(r[2]),date,
+        beforeNoonIn:r[4],beforeNoonOut:r[5],afterNoonIn:r[6],afterNoonOut:r[7],
+        lateRaw:r[8],earlyRaw:r[9],totalMinutesRaw:r[10],remarkRaw:r[11],
+        late:text(r[8]),early:text(r[9]),remark:text(r[11]),
+        rawRow:r.slice(0,12),source:{sheet:sn,row:i+1,cells:r.slice(0,12).map((v,c)=>cellSource(sn,i,c,v))}});
+    }
     return out;
   }
   function parseStats(wb) {
     const sn=wb.SheetNames.find(n=>/attendance statistic table/i.test(n));if(!sn)throw Error("Attendance Statistic Table missing from Attendance Report.");
     const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
-    for(let i=4;i<rows.length;i++){const r=rows[i]||[];if(text(r[0]))out.push({id:text(r[0]),name:text(r[1]),actual:r[4],late:r[6],early:r[8],otNormal:r[9],otHoliday:r[10],absence:r[13]});}
+    for(let i=4;i<rows.length;i++){const r=rows[i]||[];if(text(r[0]))out.push({
+      id:text(r[0]),name:text(r[1]),department:text(r[2]),rawRow:r.slice(),
+      worktimeNormal:r[3],worktimeActual:r[4],lateTimes:r[5],lateMinutes:r[6],
+      earlyTimes:r[7],earlyMinutes:r[8],otNormal:r[9],otHoliday:r[10],
+      workdayNormal:r[11],workdayActual:r[12],absence:r[13],leave:r[14],
+      trip:r[15],additionalPay:r[16],leavePay:r[17],payroll:r[18],remark:r[19],
+      source:{sheet:sn,row:i+1,cells:r.map((v,c)=>cellSource(sn,i,c,v))}});
+    }
+    return out;
+  }
+  function parseTimeCards(wb,period) {
+    const wanted=wb.SheetNames.filter(n=>/^(?:\\d+\\s*,|\\d+$)/.test(n.trim()));
+    if(!wanted.length)throw Error("Individual employee time-card worksheets were not found in Attendance Report.");
+    const slots=[["beforeNoonIn",1],["beforeNoonOut",3],["afterNoonIn",6],["afterNoonOut",8],["overtimeIn",10],["overtimeOut",12]];
+    const out=[],dates=datesOf(period);
+    wanted.forEach(sn=>{
+      const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""});
+      [0,15,30].forEach(start=>{
+        const header=rows[3]||[],identityRow=rows[4]||[];
+        const name=text(header[start+12]),id=text(identityRow[start+13]),department=text(header[start+1]);
+        if(!id)return;
+        const daily=[];
+        for(let rr=12;rr<42;rr++){
+          const row=rows[rr]||[],label=text(row[start]);if(!label)continue;
+          const day=Number(label.match(/^\\s*(\\d{1,2})/)?.[1]);const date=dates.find(d=>Number(d.slice(8,10))===day);
+          if(!date)continue;
+          const values={},sources={};
+          slots.forEach(([key,offset])=>{values[key]=row[start+offset]??"";sources[key]=cellSource(sn,rr,start+offset,values[key]);});
+          daily.push({date,dateLabel:label,slots:values,slotSources:sources,rawRow:row.slice(start,start+15),
+            source:{sheet:sn,row:rr+1,blockStartColumn:start+1,dateCell:cellSource(sn,rr,start,row[start])}});
+        }
+        const summaryRow=rows[7]||[];
+        out.push({id,name,department,days:daily,summary:{raw:summaryRow.slice(start,start+15),
+          source:{sheet:sn,row:8,blockStartColumn:start+1,cells:summaryRow.slice(start,start+15).map((v,c)=>cellSource(sn,7,start+c,v))}},
+          source:{sheet:sn,identityRow:5,blockStartColumn:start+1}});
+      });
+    });
+    if(!out.length)throw Error("No employee time-card blocks could be parsed.");
+    return out;
+  }
+  function parseShiftSettings(wb,period) {
+    const sn=wb.SheetNames.find(n=>/shift setting table/i.test(n));if(!sn)throw Error("Shift Setting Table missing from Attendance Report.");
+    const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
+    const dates=datesOf(period);let headerIndex=-1,dateColumns=[];
+    for(let rr=0;rr<Math.min(rows.length,12);rr++){
+      const found=[];(rows[rr]||[]).forEach((v,c)=>{const d=dateValue(v,period);if(d)found.push({column:c,date:d});});
+      if(found.length>dateColumns.length){headerIndex=rr;dateColumns=found;}
+    }
+    if(headerIndex<0||!dateColumns.length)throw Error("Could not locate date columns in Shift Setting Table.");
+    for(let rr=headerIndex+1;rr<rows.length;rr++){
+      const row=rows[rr]||[],id=text(row[0]);if(!id)continue;
+      const cells=dateColumns.map(item=>({date:item.date,raw:row[item.column]??"",source:cellSource(sn,rr,item.column,row[item.column]??"")}));
+      out.push({id,name:text(row[1]),department:text(row[2]),cells,source:{sheet:sn,row:rr+1}});
+    }
     return out;
   }
   function esc(v){return escapeHtml(v===null||v===undefined?"":v);}
@@ -782,9 +854,11 @@ async function renderDeliAttendanceImportPage() {
       await yieldToBrowser();
       const records=parseRecord(books[0],period);
       await yieldToBrowser();
-      const abnormal=parseAbnormal(books[1]);
+      const abnormal=parseAbnormal(books[1],period);
       await yieldToBrowser();
       const stats=parseStats(books[2]);
+      const timeCards=parseTimeCards(books[2],period);
+      const shiftSettings=parseShiftSettings(books[2],period);
       updateProgress(66,"Checking biometric mappings","Loading effective-dated STIKI mappings",3);
       message("Checking effective-dated STIKI biometric mappings…","");
       await yieldToBrowser();
@@ -936,7 +1010,7 @@ async function renderDeliAttendanceImportPage() {
         " employee-day rows. The mapping candidate column checks biometric IDs across all configured devices and dates; it does not override device or effective-date validation.";
       $id("deli-id-summary").hidden=false;
       $id("deli-results").hidden=false;finishProgress(true,"All preview checks completed. No attendance or payroll data was written.");message("Preview completed. No attendance or payroll data was written.","success");
-      console.info("STIKI Deli preview", {period,records:records.length,abnormal:abnormal.length,statistics:stats.length,mappings:mappings.length,issueCount});
+      console.info("STIKI Deli preview", {period,records:records.length,abnormal:abnormal.length,statistics:stats.length,timeCards:timeCards.length,shiftSettingEmployees:shiftSettings.length,mappings:mappings.length,issueCount});
     }catch(e){console.error(e);finishProgress(false,e.message||"Preview failed. Correct the issue and retry.");message(e.message||"Deli preview failed.","error");}
     finally{btn.disabled=false;btn.textContent="Parse and validate preview";}
   });
