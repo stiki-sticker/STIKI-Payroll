@@ -968,7 +968,9 @@ async function renderDeliAttendanceImportPage() {
         const candidates=mappingIndex.get(device.toUpperCase()+"|"+r.id.toUpperCase())||[];
         const m=candidates.filter(x=>String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"").slice(0,10)<=r.date&&(!x.effectiveTo||String(x.effectiveTo).slice(0,10)>=r.date));
         const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];
-        const timeCard=timeCardIndex.get(r.id+"|"+r.date)||null,shiftCell=shiftIndex.get(r.id+"|"+r.date)||null,stat=mapped?statsIndex.get(String(mapped.biometricUserId||r.id))||null:null,stiki= mapped?(stikiEventIndex.get(String(mapped.employeeId||"").toUpperCase()+"|"+r.date)||[]):[];
+        const timeCard=timeCardIndex.get(r.id+"|"+r.date)||null,shiftCell=shiftIndex.get(r.id+"|"+r.date)||null,stat=mapped?statsIndex.get(String(mapped.biometricUserId||r.id))||null:null;
+        const stikiEmployeeId=mapped?String(mapped.employeeId||"").toUpperCase():(String(r.id).startsWith("STIKI:")?String(r.id).slice(6).toUpperCase():"");
+        const stiki=stikiEmployeeId?(stikiEventIndex.get(stikiEmployeeId+"|"+r.date)||[]):[];
         if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
         if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable punch cell");
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
