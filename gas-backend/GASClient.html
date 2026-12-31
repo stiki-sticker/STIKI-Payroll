@@ -872,6 +872,17 @@ async function renderDeliAttendanceImportPage() {
       const operatingSchedule=businessSettings.current&&businessSettings.current.days?businessSettings.current:null;
       const scheduleResult=await callPayrollApi("listWorkSchedules",{sessionToken:token,fromDate:period.start,toDate:period.end});
       const workSchedules=Array.isArray(scheduleResult.schedules)?scheduleResult.schedules:[];
+      const eventEmployeeIds=[...new Set(mappings
+        .filter(m=>String(m.deviceId||"").trim().toUpperCase()===device.toUpperCase())
+        .map(m=>String(m.employeeId||"").trim().toUpperCase()).filter(Boolean))];
+      const stikiEvents=[];
+      for(const employeeId of eventEmployeeIds){
+        const eventResult=await callPayrollApi("listAttendanceEvents",{sessionToken:token,employeeId,fromDate:period.start,toDate:period.end});
+        const employeeEvents=Array.isArray(eventResult.events)?eventResult.events:[];
+        if(eventResult.truncated||Number(eventResult.total||0)>employeeEvents.length)
+          throw Error("STIKI Daily Time events for employee "+employeeId+" exceed the 500-event API limit. Preview stopped to avoid reconciling incomplete event evidence.");
+        stikiEvents.push(...employeeEvents);
+      }
       const exceptionResult=await callPayrollApi("listAttendanceImportExceptions",{sessionToken:token});
       const existingResolutions=new Map();
       (Array.isArray(exceptionResult.resolutions)?exceptionResult.resolutions:[]).forEach(item=>{if(!existingResolutions.has(item.previewKey))existingResolutions.set(item.previewKey,item);});
@@ -886,6 +897,12 @@ async function renderDeliAttendanceImportPage() {
       const abMap=new Map();abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!abMap.has(k))abMap.set(k,[]);abMap.get(k).push(a);});
       const existingKeys=new Set(records.map(r=>r.id+"|"+r.date));
       abnormal.forEach(a=>{const k=a.id+"|"+a.date;if(!existingKeys.has(k)){records.push({id:a.id,name:"",date:a.date,pairs:[],incomplete:false,unreadable:false,rawCells:[],unmatchedTimes:[],sourceRowMissing:true});existingKeys.add(k);}});
+      const stikiEventIndex=new Map();
+      stikiEvents.forEach(event=>{
+        const key=String(event.employeeId||"").trim().toUpperCase()+"|"+String(event.workDate||"");
+        if(!stikiEventIndex.has(key))stikiEventIndex.set(key,[]);
+        stikiEventIndex.get(key).push(event);
+      });
       const scheduleIndex=new Map();
       workSchedules.forEach(entry=>scheduleIndex.set(String(entry.employeeId||"").toUpperCase()+"|"+entry.workDate,entry));
       const mappingByEmployee=new Map();
@@ -915,7 +932,7 @@ async function renderDeliAttendanceImportPage() {
       const rows=records.map(r=>{
         const candidates=mappingIndex.get(device.toUpperCase()+"|"+r.id.toUpperCase())||[];
         const m=candidates.filter(x=>String(x.status).toUpperCase()==="ACTIVE"&&String(x.effectiveFrom||"").slice(0,10)<=r.date&&(!x.effectiveTo||String(x.effectiveTo).slice(0,10)>=r.date));
-        const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];\n        const timeCard=timeCardIndex.get(r.id+"|"+r.date)||null,shiftCell=shiftIndex.get(r.id+"|"+r.date)||null,stat=mapped?statsIndex.get(String(mapped.biometricUserId||r.id))||null:null;
+        const mapped=m.length===1?m[0]:null,ab=abMap.get(r.id+"|"+r.date)||[],issues=[];\n        const timeCard=timeCardIndex.get(r.id+"|"+r.date)||null,shiftCell=shiftIndex.get(r.id+"|"+r.date)||null,stat=mapped?statsIndex.get(String(mapped.biometricUserId||r.id))||null:null,stiki= mapped?(stikiEventIndex.get(String(mapped.employeeId||"").toUpperCase()+"|"+r.date)||[]):[];
         if(m.length!==1)issues.push(m.length?"Ambiguous mapping":"No effective mapping");
         if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable punch cell");
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
@@ -954,23 +971,23 @@ async function renderDeliAttendanceImportPage() {
             }
           }
         }
-        return {...r,mapped,ab,timeCard,shiftCell,stat,issues};
+        return {...r,mapped,ab,timeCard,shiftCell,stat,stiki,issues};
       });
       updateProgress(90,"Preparing validation preview","Calculating summary counts and rendering employee-day results",4);
       const dayCount=new Set(rows.map(r=>r.id+"|"+r.date)).size,pairCount=rows.reduce((n,r)=>n+r.pairs.length,0);
       const mappedCount=new Set(rows.filter(r=>r.mapped).map(r=>r.id+"|"+r.date)).size,issueCount=rows.reduce((n,r)=>n+r.issues.length,0);
       $id("deli-period").textContent=period.start+" to "+period.end;
       $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
-      $id("deli-source-summary").textContent=records.length+" employee-day preview rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+timeCards.length+" employee time cards; "+shiftSettings.length+" shift-setting employee rows; "+mappings.length+" mappings checked; "+workSchedules.length+" employee schedule rows checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; business-hour flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Employee shift checks require an active dated schedule. Monthly totals are reconciliation-only.";
+      $id("deli-source-summary").textContent=records.length+" employee-day preview rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+timeCards.length+" employee time cards; "+shiftSettings.length+" shift-setting employee rows; "+stikiEvents.length+" STIKI Daily Time events; "+mappings.length+" mappings checked; "+workSchedules.length+" employee schedule rows checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; business-hour flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Employee shift checks require an active dated schedule. Monthly totals are reconciliation-only.";
       const body=$id("deli-body");body.innerHTML="";
-      const previewKeyFor=r=>{const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);};
+      const previewKeyFor=r=>{const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,stiki:r.stiki||[],configuration:{mappings,workSchedules,operatingSchedule,businessSettings:businessSettings.current||null},issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);};
       const visibleRows=rows.slice(0,1500),chunkSize=150;
       for(let start=0;start<visibleRows.length;start+=chunkSize){
         const chunk=visibleRows.slice(start,start+chunkSize);
         body.insertAdjacentHTML("beforeend",chunk.map(r=>{
           const who=r.mapped?r.mapped.employeeId+" — "+(r.mapped.employeeName||"Mapped employee"):"UNMATCHED";
           const pairs=r.pairs.map(x=>x.in+" → "+x.out).join("; ")||"No complete pair";
-          const abnormalNotes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ");\n          const cardNotes=r.timeCard?Object.entries(r.timeCard.day.slots).map(([k,v])=>k+": "+(v instanceof Date?v.toISOString():text(v))).join("; ")+" | active time-card days: "+r.timeCard.activeDayCount:"No time-card row";\n          const shiftNote=r.shiftCell?"Shift code: "+text(r.shiftCell.cell.raw):"No shift-setting cell";\n          const statNote=r.stat?"Monthly stats — workdays "+text(r.stat.workdayActual)+", absence "+text(r.stat.absence)+", late "+text(r.stat.lateTimes)+"/"+text(r.stat.lateMinutes)+", early "+text(r.stat.earlyTimes)+"/"+text(r.stat.earlyMinutes):"No matching monthly statistic";\n          const notes=[abnormalNotes,cardNotes,shiftNote,statNote].filter(Boolean).join(" | ")||"—";
+          const abnormalNotes=r.ab.map(x=>[x.remark,x.late&&("Late "+x.late),x.early&&("Early "+x.early)].filter(Boolean).join(" · ")).join(" | ");\n          const cardNotes=r.timeCard?Object.entries(r.timeCard.day.slots).map(([k,v])=>k+": "+(v instanceof Date?v.toISOString():text(v))).join("; ")+" | active time-card days: "+r.timeCard.activeDayCount:"No time-card row";\n          const shiftNote=r.shiftCell?"Shift code: "+text(r.shiftCell.cell.raw):"No shift-setting cell";\n          const statNote=r.stat?"Monthly stats — workdays "+text(r.stat.workdayActual)+", absence "+text(r.stat.absence)+", late "+text(r.stat.lateTimes)+"/"+text(r.stat.lateMinutes)+", early "+text(r.stat.earlyTimes)+"/"+text(r.stat.earlyMinutes):"No matching monthly statistic";\n          const stikiNote=r.stiki&&r.stiki.length?"STIKI Daily Time: "+r.stiki.map(e=>e.eventType+" "+e.eventAt).join("; "):"No STIKI Daily Time events";\n          const notes=[abnormalNotes,cardNotes,shiftNote,statNote,stikiNote].filter(Boolean).join(" | ")||"—";
           const rawDetails=r.rawCells&&r.rawCells.length?r.rawCells.map(cell=>"Sheet row "+cell.sheetRow+" | raw: "+cell.raw+" | parsed: "+(cell.times.join(", ")||"none")+" | unmatched: "+(cell.unmatchedTimes.join(", ")||"none")).join("\n"):"No non-empty punch cells in the Deli record.";
           const rawHtml='<details class="deli-raw"><summary>'+(r.rawCells?r.rawCells.length:0)+' source cell(s)</summary><pre>'+esc(rawDetails)+'</pre></details>';
           const previewKey=previewKeyFor(r),savedDecision=existingResolutions.get(previewKey);
@@ -986,7 +1003,7 @@ async function renderDeliAttendanceImportPage() {
         if(!classification||!reason){message("Choose a classification and enter the reason before saving.","error");return;}
         button.disabled=true;button.textContent="Saving…";
         try{
-          const saved=await callPayrollApi("resolveAttendanceImportException",{sessionToken:token,previewKey:key,deviceId:device,biometricUserId:row.id,employeeId:row.mapped.employeeId,workDate:row.date,exceptionCode:row.issues.join("; "),classification,reason,sourceEvidence:{pairs:row.pairs,rawCells:row.rawCells||[],unmatchedTimes:row.unmatchedTimes||[],abnormal:row.ab||[],timeCard:row.timeCard||null,shiftCell:row.shiftCell||null,stat:row.stat||null,issues:row.issues}});
+          const saved=await callPayrollApi("resolveAttendanceImportException",{sessionToken:token,previewKey:key,deviceId:device,biometricUserId:row.id,employeeId:row.mapped.employeeId,workDate:row.date,exceptionCode:row.issues.join("; "),classification,reason,sourceEvidence:{pairs:row.pairs,rawCells:row.rawCells||[],unmatchedTimes:row.unmatchedTimes||[],abnormal:row.ab||[],timeCard:row.timeCard||null,shiftCell:row.shiftCell||null,stat:row.stat||null,stiki:row.stiki||[],issues:row.issues}});
           existingResolutions.set(key,{previewKey:key,classification:classification,resolutionId:saved.resolutionId});
           details.innerHTML='<span class="deli-tag">'+esc(classification)+' · recorded</span><p class="deli-muted">Original source evidence was not changed.</p>';
           message("Administrator decision recorded for "+row.mapped.employeeId+" on "+row.date+".","success");
