@@ -720,7 +720,7 @@ async function renderDeliAttendanceImportPage() {
       const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""});
       [0,15,30].forEach(start=>{
         const header=rows[3]||[],identityRow=rows[4]||[];
-        const name=text(header[start+12]),id=text(identityRow[start+13]),department=text(header[start+1]);
+        const name=text(header[start+8]),id=text(identityRow[start+9]),department=text(header[start+1]);
         if(!id)return;
         const daily=[];
         for(let rr=12;rr<42;rr++){
