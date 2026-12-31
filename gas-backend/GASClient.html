@@ -1025,7 +1025,23 @@ async function renderDeliAttendanceImportPage() {
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
         const employeeId=mapped?String(mapped.employeeId||"").toUpperCase():"";
         const schedule=employeeId?scheduleIndex.get(employeeId+"|"+r.date):null;
+        const shiftRaw=shiftCell?shiftCell.cell.raw:"";
+        const hasShiftIndicator=shiftRaw!==null&&shiftRaw!==undefined&&text(shiftRaw)!=="";
+        const scheduleContextComparison={
+          shiftSettingPresent:!!shiftCell,
+          shiftSettingRaw:shiftRaw,
+          shiftSettingCell:shiftCell&&shiftCell.cell?shiftCell.cell.cell:"",
+          hasShiftIndicator,
+          schedulePresent:!!schedule,
+          scheduleStatus:schedule?String(schedule.status||"").toUpperCase():"",
+          scheduleDayType:schedule?String(schedule.dayType||"").toUpperCase():"",
+          shiftId:schedule&&schedule.shift?schedule.shift.shiftId||"":"",
+          classification:!shiftCell?"NO_SHIFT_SETTING_CELL":!schedule?"NO_DATED_STIKI_SCHEDULE":String(schedule.status||"").toUpperCase()!=="ACTIVE"?"STIKI_SCHEDULE_INACTIVE":hasShiftIndicator?(["REST","OFF"].includes(String(schedule.dayType||"").toUpperCase())?"INDICATOR_WITH_REST_OFF":"INDICATOR_WITH_ACTIVE_SCHEDULE"):(String(schedule.dayType||"").toUpperCase()==="WORK"?"BLANK_WITH_WORK_SCHEDULE":"BLANK_WITH_NONWORK_SCHEDULE")
+        };
         if(r.sourceRowMissing)issues.push("No biometric attendance record for this employee-day");
+        if(scheduleContextComparison.classification==="INDICATOR_WITH_REST_OFF")issues.push("Deli shift-setting indicator exists on a STIKI REST/OFF date");
+        if(scheduleContextComparison.classification==="BLANK_WITH_WORK_SCHEDULE")issues.push("Deli shift-setting cell is blank on a STIKI WORK date (blank meaning remains unknown)");
+        if(scheduleContextComparison.classification==="INDICATOR_WITH_ACTIVE_SCHEDULE"&&!schedule)issues.push("Deli shift-setting indicator has no active dated STIKI schedule context");
         if(!timeCard)issues.push("No matching employee time-card day");
         if(timeCard&&r.pairs.length&&Object.values(timeCard.day.slots).every(v=>v===null||v===undefined||text(v)===""))issues.push("Biometric punches present but time-card slots are blank");
         if(timeCard&&stat){
@@ -1074,7 +1090,7 @@ async function renderDeliAttendanceImportPage() {
             }
           }
         }
-        return {...r,mapped,ab,timeCard,shiftCell,stat,stiki,stikiOccurrences,stikiSequenceIssues,stikiBiometricComparison,stikiTimeCardComparison,biometricTimeCardComparison,abnormalTimeCardComparisons,issues};
+        return {...r,mapped,ab,timeCard,shiftCell,stat,stiki,stikiOccurrences,stikiSequenceIssues,stikiBiometricComparison,stikiTimeCardComparison,biometricTimeCardComparison,abnormalTimeCardComparisons,scheduleContextComparison,issues};
       });
       updateProgress(90,"Preparing validation preview","Calculating summary counts and rendering employee-day results",4);
       const dayCount=new Set(rows.map(r=>r.id+"|"+r.date)).size,pairCount=rows.reduce((n,r)=>n+r.pairs.length,0);
@@ -1110,7 +1126,7 @@ async function renderDeliAttendanceImportPage() {
             if(r.timeCard)crossNotes.push("STIKI events ↔ time card: "+stikiCard.matched.length+" exact shared, "+stikiCard.unmatchedLeft.length+" STIKI-only");
             if(r.stikiSequenceIssues&&r.stikiSequenceIssues.length)crossNotes.push("STIKI sequence: "+r.stikiSequenceIssues.join("; "));
           }
-          const shiftNote=r.shiftCell?"Shift code: "+text(r.shiftCell.cell.raw):"No shift-setting cell";
+          const shiftNote=r.shiftCell?"Shift-setting raw code "+text(r.shiftCell.cell.raw)+" @ "+(r.shiftCell.cell.cell||"cell unavailable")+"; STIKI schedule "+(r.scheduleContextComparison&&r.scheduleContextComparison.schedulePresent?(r.scheduleContextComparison.scheduleStatus+" "+r.scheduleContextComparison.scheduleDayType+" "+(r.scheduleContextComparison.shiftId||"")):"not found")+"; context "+(r.scheduleContextComparison?r.scheduleContextComparison.classification:"not compared"):"No shift-setting cell";
           const statNote=r.stat?"Monthly stats — workdays "+text(r.stat.workdayActual)+", absence "+text(r.stat.absence)+", late "+text(r.stat.lateTimes)+"/"+text(r.stat.lateMinutes)+", early "+text(r.stat.earlyTimes)+"/"+text(r.stat.earlyMinutes):"No matching monthly statistic";
           const stikiNote=r.stiki&&r.stiki.length?"STIKI Daily Time (chronological): "+r.stiki.map(e=>e.eventType+" "+e.eventAt+" ["+(e.source||"source unavailable")+"]").join("; "):"No STIKI Daily Time events";
           const notes=[abnormalNotes,cardNotes,crossNotes.join(" | "),shiftNote,statNote,stikiNote].filter(Boolean).join(" | ")||"—";
