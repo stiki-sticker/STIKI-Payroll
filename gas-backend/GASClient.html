@@ -884,8 +884,11 @@ async function renderDeliAttendanceImportPage() {
         stikiEvents.push(...employeeEvents);
       }
       const exceptionResult=await callPayrollApi("listAttendanceImportExceptions",{sessionToken:token});
+      const exceptionRows=Array.isArray(exceptionResult.resolutions)?exceptionResult.resolutions:[];
+      if(Number(exceptionResult.total||0)>exceptionRows.length)
+        throw Error("Saved administrator decisions exceed the 1,000-record API limit. Preview stopped to avoid showing incomplete decision history.");
       const existingResolutions=new Map();
-      (Array.isArray(exceptionResult.resolutions)?exceptionResult.resolutions:[]).forEach(item=>{if(!existingResolutions.has(item.previewKey))existingResolutions.set(item.previewKey,item);});
+      exceptionRows.forEach(item=>{if(!existingResolutions.has(item.previewKey))existingResolutions.set(item.previewKey,item);});
       const mappingIndex=new Map();
       mappings.forEach(m=>{
         const key=String(m.deviceId||"").trim().toUpperCase()+"|"+String(m.biometricUserId||"").trim().toUpperCase();
@@ -943,7 +946,7 @@ async function renderDeliAttendanceImportPage() {
         if(!timeCard)issues.push("No matching employee time-card day");
         if(timeCard&&r.pairs.length&&Object.values(timeCard.day.slots).every(v=>v===null||v===undefined||text(v)===""))issues.push("Biometric punches present but time-card slots are blank");
         if(timeCard&&stat){
-          const statisticActual=Number(String(stat.workdayRaw||"").split("/").pop().trim());
+          const statisticActual=Number(String(stat.workdayActual??"").split("/").pop().trim());
           const monthlyChecks=[
             ["workdays",timeCard.card.summary.workDays,statisticActual,0.001],
             ["absence",timeCard.card.summary.absence,stat.absence,0.001],
