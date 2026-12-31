@@ -673,7 +673,7 @@ async function renderDeliAttendanceImportPage() {
       biometric:{sourceRowMissing:!!row.sourceRowMissing,pairs:row.pairs||[],
         punches:(row.punches||[]).map(item=>({value:item.value,sequence:item.sequence,source:item.source})),
         rawCells:(row.rawCells||[]).map(cell=>({sheetRow:cell.sheetRow,sheetCell:cell.sheetCell,raw:cell.raw,
-          times:cell.times,unmatchedTimes:cell.unmatchedTimes}))},
+          times:cell.times,unmatchedTimes:cell.unmatchedTimes,malformedTokens:cell.malformedTokens||[]}))},
       abnormal,timeCard:timeCardEvidence,stat,
       shiftSetting:row.shiftCell?{date:row.shiftCell.cell.date,raw:row.shiftCell.cell.raw,
         source:compactEvidenceCell(row.shiftCell.cell.source)}:null,
