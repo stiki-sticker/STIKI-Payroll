@@ -15,29 +15,6 @@ function migrateProductionEmployeeEmploymentColumns() {
   const EXPECTED_PRODUCTION_SPREADSHEET_ID =
     "1GdNZiY_Zvms46CDBejUFyhEkEKJD_oYsCZGZzlxWrc4";
 
-  const configuredId = PropertiesService.getScriptProperties()
-    .getProperty("DATABASE_SPREADSHEET_ID");
-
-  if (configuredId !== EXPECTED_PRODUCTION_SPREADSHEET_ID) {
-    throw new Error(
-      "Safety stop: DATABASE_SPREADSHEET_ID does not match the approved production spreadsheet. No changes were made."
-    );
-  }
-
-  const ss = SpreadsheetApp.openById(configuredId);
-  if (ss.getId() !== EXPECTED_PRODUCTION_SPREADSHEET_ID) {
-    throw new Error(
-      "Safety stop: opened spreadsheet ID does not match production. No changes were made."
-    );
-  }
-
-  const sheet = ss.getSheetByName("Employees");
-  if (!sheet) {
-    throw new Error(
-      "Safety stop: production Employees sheet was not found. No changes were made."
-    );
-  }
-
   const requiredExistingHeaders = [
     "Employee_ID",
     "First_Name",
@@ -62,14 +39,37 @@ function migrateProductionEmployeeEmploymentColumns() {
     "Employment_Details_Status"
   ];
 
+  const configuredId = PropertiesService.getScriptProperties()
+    .getProperty("DATABASE_SPREADSHEET_ID");
+
+  if (configuredId !== EXPECTED_PRODUCTION_SPREADSHEET_ID) {
+    throw new Error(
+      "Safety stop: DATABASE_SPREADSHEET_ID does not match the approved production spreadsheet. No changes were made."
+    );
+  }
+
+  const ss = SpreadsheetApp.openById(configuredId);
+  if (ss.getId() !== EXPECTED_PRODUCTION_SPREADSHEET_ID) {
+    throw new Error(
+      "Safety stop: opened spreadsheet ID does not match production. No changes were made."
+    );
+  }
+
+  const sheet = ss.getSheetByName("Employees");
+  if (!sheet) {
+    throw new Error(
+      "Safety stop: production Employees sheet was not found. No changes were made."
+    );
+  }
+
   const lock = LockService.getScriptLock();
   lock.waitLock(30000);
 
   try {
     const lastColumn = sheet.getLastColumn();
-    if (lastColumn < 1) {
+    if (lastColumn < requiredExistingHeaders.length) {
       throw new Error(
-        "Safety stop: production Employees sheet has no header row. No changes were made."
+        "Safety stop: production Employees has fewer columns than the approved existing schema. No changes were made."
       );
     }
 
@@ -78,22 +78,25 @@ function migrateProductionEmployeeEmploymentColumns() {
       .getDisplayValues()[0]
       .map(value => String(value || "").trim());
 
+    // Guard against a similarly named or reordered sheet before writing.
+    const actualExistingPrefix = headers.slice(
+      0,
+      requiredExistingHeaders.length
+    );
+    const prefixMatches = requiredExistingHeaders.every(
+      (name, index) => actualExistingPrefix[index] === name
+    );
+
+    if (!prefixMatches) {
+      throw new Error(
+        "Safety stop: the first 15 Employees headers do not exactly match the approved production header order. No changes were made."
+      );
+    }
+
     const nonEmptyHeaders = headers.filter(Boolean);
     if (new Set(nonEmptyHeaders).size !== nonEmptyHeaders.length) {
       throw new Error(
         "Safety stop: duplicate headers exist in production Employees. No changes were made."
-      );
-    }
-
-    const missingExistingHeaders = requiredExistingHeaders.filter(
-      name => !headers.includes(name)
-    );
-
-    if (missingExistingHeaders.length) {
-      throw new Error(
-        "Safety stop: required existing Employees headers are missing: " +
-        missingExistingHeaders.join(", ") +
-        ". No changes were made."
       );
     }
 
@@ -123,6 +126,13 @@ function migrateProductionEmployeeEmploymentColumns() {
       throw new Error(
         "Verification failed: these approved headers are still missing: " +
         stillMissing.join(", ")
+      );
+    }
+
+    const finalNonEmptyHeaders = finalHeaders.filter(Boolean);
+    if (new Set(finalNonEmptyHeaders).size !== finalNonEmptyHeaders.length) {
+      throw new Error(
+        "Verification failed: duplicate Employees headers exist after migration."
       );
     }
 
