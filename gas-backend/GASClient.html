@@ -1127,7 +1127,17 @@ async function renderDeliAttendanceImportPage() {
         if(stikiOccurrences.length!==stiki.length)stikiSequenceIssues.push((stiki.length-stikiOccurrences.length)+" STIKI event(s) have unreadable timestamps");
         let priorEventType="";
         const allowedNext={ "":["TIME_IN"],"TIME_IN":["BREAK_START","TIME_OUT"],"BREAK_START":["BREAK_END"],"BREAK_END":["BREAK_START","TIME_OUT"],"TIME_OUT":[] };
-        stiki.forEach((event,index)=>{const eventType=String(event.eventType||"").toUpperCase();if(!allowedNext[priorEventType]||!allowedNext[priorEventType].includes(eventType))stikiSequenceIssues.push("Event "+(index+1)+" "+eventType+" follows "+(priorEventType||"no prior event"));priorEventType=eventType;});
+        stiki.forEach((event,index)=>{
+          const eventType=String(event.eventType||"").toUpperCase();
+          const allowed=allowedNext[priorEventType]||[];
+          if(!allowed.includes(eventType)){
+            stikiSequenceIssues.push("Event "+(index+1)+" "+eventType+" follows "+(priorEventType||"no prior event"));
+            // Keep the last valid state. An invalid transition must not create
+            // cascading warnings against an event that was never accepted.
+            return;
+          }
+          priorEventType=eventType;
+        });
         const biometricOccurrences=(r.punches||[]).map(item=>({token:timeOfDayToken(item.value),value:item.value,source:item.source})).filter(item=>item.token);
         const timeCardOccurrences=timeCard?Object.entries(timeCard.day.slots).map(([slot,value])=>({slot,token:timeOfDayToken(value),value,source:timeCard.day.slotSources[slot]})).filter(item=>item.token):[];
         const biometricTimeCardComparison=compareTimestampOccurrences(biometricOccurrences,timeCardOccurrences);
