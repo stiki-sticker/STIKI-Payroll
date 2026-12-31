@@ -901,7 +901,7 @@ async function renderDeliAttendanceImportPage() {
       const existingKeys=new Set(records.map(r=>r.id+"|"+r.date));
       const ensureEvidenceRow=(id,date,name="")=>{
         const normalizedId=String(id||"").trim(),normalizedDate=String(date||"").slice(0,10);
-        if(!normalizedId||!/^\\d{4}-\\d{2}-\\d{2}$/.test(normalizedDate))return null;
+        if(!normalizedId||!/^\d{4}-\d{2}-\d{2}$/.test(normalizedDate))return null;
         const key=normalizedId+"|"+normalizedDate;
         let row=records.find(item=>item.id===normalizedId&&item.date===normalizedDate);
         if(!row){
