@@ -14,6 +14,9 @@ const APP_CONFIG = Object.freeze({
     LOCKED: "LOCKED"
   }),
 
+  // Employment classification is distinct from employment type and status.
+  EMPLOYMENT_CATEGORIES: Object.freeze(["TRAINEE","PROBATIONARY","REGULAR","CASUAL","PROJECT_BASED","INTERN_OJT","CONSULTANT","OTHER"]),
+
   AUTH: Object.freeze({
     SESSION_HOURS: 8,
     MAX_LOGIN_ATTEMPTS: 5,
@@ -61,7 +64,8 @@ const SHEET_HEADERS = Object.freeze({
     "Employee_ID", "First_Name", "Middle_Name", "Last_Name",
     "Email", "Mobile", "Department_ID", "Position_ID",
     "Employment_Type", "Hire_Date", "Basic_Salary", "Status",
-    "Created_At", "Updated_At", "Permanently_Deleted_At"
+    "Created_At", "Updated_At", "Permanently_Deleted_At",
+    "Employment_Category", "Last_Working_Day", "Employment_Details_Status"
   ],
 
   Departments: [
