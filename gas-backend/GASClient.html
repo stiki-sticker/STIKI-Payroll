@@ -601,6 +601,99 @@ async function renderDeliAttendanceImportPage() {
   ].join("");
   const $id = id => document.getElementById(id);
   const message = (text,type) => { $id("deli-message").textContent=text; $id("deli-message").className="auth-message"+(type?" "+type:""); $id("deli-message").hidden=false; };
+  const MAX_EXCEPTION_EVIDENCE_CHARS = 18000;
+  function canonicalValue(value) {
+    if(value instanceof Date)return isNaN(value.getTime())?null:value.toISOString();
+    if(value===null||value===undefined)return value===undefined?null:value;
+    if(typeof value==="number")return Number.isFinite(value)?value:String(value);
+    if(Array.isArray(value))return value.map(canonicalValue);
+    if(typeof value==="object"){
+      const result={};
+      Object.keys(value).sort().forEach(key=>{if(value[key]!==undefined)result[key]=canonicalValue(value[key]);});
+      return result;
+    }
+    return value;
+  }
+  function canonicalJson(value){return JSON.stringify(canonicalValue(value));}
+  async function sha256Hex(value) {
+    if(!window.crypto||!window.crypto.subtle||typeof TextEncoder==="undefined")
+      throw new Error("Secure SHA-256 fingerprinting is unavailable in this browser. Open STIKI Payroll over HTTPS and retry.");
+    const digest=await window.crypto.subtle.digest("SHA-256",new TextEncoder().encode(value));
+    return Array.from(new Uint8Array(digest),byte=>byte.toString(16).padStart(2,"0")).join("");
+  }
+  function compactEvidenceCell(cell) {
+    if(!cell)return null;
+    return {sheet:cell.sheet||"",cell:cell.cell||"",row:cell.row||"",column:cell.column||"",raw:cell.raw??""};
+  }
+  function buildCompactExceptionEvidence(row,previewKey,deviceId) {
+    const timeCard=row.timeCard;
+    const abnormal=(row.ab||[]).map(item=>({
+      id:item.id,date:item.date,beforeNoonIn:item.beforeNoonIn,beforeNoonOut:item.beforeNoonOut,
+      afterNoonIn:item.afterNoonIn,afterNoonOut:item.afterNoonOut,lateRaw:item.lateRaw,
+      earlyRaw:item.earlyRaw,totalMinutesRaw:item.totalMinutesRaw,remarkRaw:item.remarkRaw,
+      source:{sheet:item.source&&item.source.sheet||"",row:item.source&&item.source.row||"",
+        cells:(item.source&&item.source.cells||[]).map(compactEvidenceCell)}
+    }));
+    const timeCardEvidence=timeCard?{
+      employeeId:timeCard.card&&timeCard.card.id||row.id,
+      sheet:timeCard.card&&timeCard.card.source&&timeCard.card.source.sheet||"",
+      identityRow:timeCard.card&&timeCard.card.source&&timeCard.card.source.identityRow||"",
+      day:{date:timeCard.day.date,dateLabel:timeCard.day.dateLabel,slots:timeCard.day.slots,
+        slotSources:Object.fromEntries(Object.entries(timeCard.day.slotSources||{}).map(([key,value])=>[key,compactEvidenceCell(value)])),
+        source:timeCard.day.source||{}},
+      monthlySummary:timeCard.card&&timeCard.card.summary?{
+        values:{absence:timeCard.card.summary.absence,leave:timeCard.card.summary.leave,
+          trip:timeCard.card.summary.trip,workDays:timeCard.card.summary.workDays,
+          overtimeNormal:timeCard.card.summary.overtimeNormal,overtimeSpecial:timeCard.card.summary.overtimeSpecial,
+          lateTimes:timeCard.card.summary.lateTimes,lateMinutes:timeCard.card.summary.lateMinutes,
+          earlyTimes:timeCard.card.summary.earlyTimes,earlyMinutes:timeCard.card.summary.earlyMinutes},
+        source:{sheet:timeCard.card.summary.source&&timeCard.card.summary.source.sheet||"",
+          row:timeCard.card.summary.source&&timeCard.card.summary.source.row||"",
+          cells:(timeCard.card.summary.source&&timeCard.card.summary.source.cells||[]).map(compactEvidenceCell)}
+      }:null
+    }:null;
+    const stat=row.stat?{
+      values:{worktimeNormal:row.stat.worktimeNormal,worktimeActual:row.stat.worktimeActual,
+        lateTimes:row.stat.lateTimes,lateMinutes:row.stat.lateMinutes,earlyTimes:row.stat.earlyTimes,
+        earlyMinutes:row.stat.earlyMinutes,otNormal:row.stat.otNormal,otHoliday:row.stat.otHoliday,
+        workdayNormal:row.stat.workdayNormal,workdayActual:row.stat.workdayActual,
+        absence:row.stat.absence,leave:row.stat.leave,trip:row.stat.trip},
+      source:{sheet:row.stat.source&&row.stat.source.sheet||"",row:row.stat.source&&row.stat.source.row||"",
+        cells:(row.stat.source&&row.stat.source.cells||[]).slice(0,16).map(compactEvidenceCell)}
+    }:null;
+    const comparison=row.biometricTimeCardComparison||{matched:[],unmatchedLeft:[],unmatchedRight:[]};
+    const stikiBio=row.stikiBiometricComparison||{matched:[],unmatchedLeft:[],unmatchedRight:[]};
+    const stikiCard=row.stikiTimeCardComparison||{matched:[],unmatchedLeft:[],unmatchedRight:[]};
+    return {
+      schema:"STIKI_DELI_EXCEPTION_EVIDENCE_V1",previewKey,deviceId,biometricUserId:row.id,
+      employeeId:row.mapped&&row.mapped.employeeId||"",workDate:row.date,
+      mapping:row.mapped?{employeeId:row.mapped.employeeId,biometricUserId:row.mapped.biometricUserId,
+        deviceId:row.mapped.deviceId,status:row.mapped.status,effectiveFrom:row.mapped.effectiveFrom,
+        effectiveTo:row.mapped.effectiveTo}:null,
+      biometric:{sourceRowMissing:!!row.sourceRowMissing,pairs:row.pairs||[],
+        punches:(row.punches||[]).map(item=>({value:item.value,sequence:item.sequence,source:item.source})),
+        rawCells:(row.rawCells||[]).map(cell=>({sheetRow:cell.sheetRow,sheetCell:cell.sheetCell,raw:cell.raw,
+          times:cell.times,unmatchedTimes:cell.unmatchedTimes}))},
+      abnormal,timeCard:timeCardEvidence,stat,
+      shiftSetting:row.shiftCell?{date:row.shiftCell.cell.date,raw:row.shiftCell.cell.raw,
+        source:compactEvidenceCell(row.shiftCell.cell.source)}:null,
+      scheduleContext:row.scheduleContextComparison||null,
+      stiki:(row.stiki||[]).map(event=>({employeeId:event.employeeId,eventType:event.eventType,
+        eventAt:event.eventAt,workDate:event.workDate,source:event.source,eventId:event.eventId||""})),
+      reconciliation:{
+        biometricTimeCard:{matched:comparison.matched.length,
+          biometricOnly:comparison.unmatchedLeft.map(item=>({token:item.token,source:item.source})),
+          timeCardOnly:comparison.unmatchedRight.map(item=>({token:item.token,slot:item.slot,source:item.source}))},
+        stikiBiometric:{matched:stikiBio.matched.length,stikiOnly:stikiBio.unmatchedLeft.map(item=>({token:item.token,eventType:item.eventType,source:item.source}))},
+        stikiTimeCard:{matched:stikiCard.matched.length,stikiOnly:stikiCard.unmatchedLeft.map(item=>({token:item.token,eventType:item.eventType,source:item.source}))},
+        abnormalTimeCard:(row.abnormalTimeCardComparisons||[]).map(item=>({
+          field:item.field,abnormalToken:item.abnormalToken,cardToken:item.cardToken,match:item.match,
+          abnormalSource:compactEvidenceCell(item.abnormalSource),timeCardSource:compactEvidenceCell(item.timeCardSource)})),
+        stikiSequenceIssues:row.stikiSequenceIssues||[]
+      },
+      issues:row.issues||[]
+    };
+  }
   let progressStartedAt=0, progressTimer=null, currentProgressStep=0;
   const progressSteps=["Files","SheetJS","Parse reports","Match IDs","Build preview"];
   function updateProgress(percent,title,detail,activeStep,state="active") {
@@ -1099,8 +1192,23 @@ async function renderDeliAttendanceImportPage() {
       $id("deli-days").textContent=dayCount;$id("deli-pairs").textContent=pairCount;$id("deli-matched").textContent=mappedCount;$id("deli-issues").textContent=issueCount;
       $id("deli-source-summary").textContent=records.length+" employee-day preview rows; "+abnormal.length+" abnormal rows; "+stats.length+" statistic rows; "+timeCards.length+" employee time cards; "+shiftSettings.length+" shift-setting employee rows; "+stikiEvents.length+" STIKI Daily Time events; "+mappings.length+" mappings checked; "+workSchedules.length+" employee schedule rows checked. "+(operatingSchedule?"Business hours effective "+businessSettings.current.effectiveFrom+"; business-hour flags are review-only.":"Business operating schedule not configured; no business-hours checks applied.")+" Employee shift checks require an active dated schedule. Monthly totals are reconciliation-only.";
       const body=$id("deli-body");body.innerHTML="";
-      const previewKeyFor=r=>{const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,stiki:r.stiki||[],configuration:{mappings,workSchedules,operatingSchedule,businessSettings:businessSettings.current||null},issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);};
-      const visibleRows=rows.slice(0,1500),chunkSize=150;
+      const previewKeyFor=async r=>{
+        const source=canonicalJson({
+          schema:"STIKI_DELI_PREVIEW_V2",deviceId:device,biometricUserId:r.id,workDate:r.date,
+          mapped:r.mapped||null,pairs:r.pairs||[],punches:r.punches||[],rawCells:r.rawCells||[],
+          abnormal:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,
+          stiki:r.stiki||[],stikiOccurrences:r.stikiOccurrences||[],
+          scheduleContext:r.scheduleContextComparison||null,
+          configuration:{mappings,workSchedules,operatingSchedule,businessSettings:businessSettings.current||null},
+          comparisons:{biometricTimeCard:r.biometricTimeCardComparison||null,
+            abnormalTimeCard:r.abnormalTimeCardComparisons||[],stikiSequenceIssues:r.stikiSequenceIssues||[],
+            stikiBiometric:r.stikiBiometricComparison||null,stikiTimeCard:r.stikiTimeCardComparison||null},
+          issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing
+        });
+        return "sha256:"+device+"|"+r.id+"|"+r.date+"|"+await sha256Hex(source);
+      };
+      const visibleRows=rows.slice(0,1500),chunkSize=150,previewKeyByRow=new Map();
+      for(const row of visibleRows)previewKeyByRow.set(row,await previewKeyFor(row));
       for(let start=0;start<visibleRows.length;start+=chunkSize){
         const chunk=visibleRows.slice(start,start+chunkSize);
         body.insertAdjacentHTML("beforeend",chunk.map(r=>{
@@ -1132,7 +1240,7 @@ async function renderDeliAttendanceImportPage() {
           const notes=[abnormalNotes,cardNotes,crossNotes.join(" | "),shiftNote,statNote,stikiNote].filter(Boolean).join(" | ")||"—";
           const rawDetails=r.rawCells&&r.rawCells.length?r.rawCells.map(cell=>"Cell "+(cell.sheetCell||"unknown")+" (row "+cell.sheetRow+") | raw: "+cell.raw+" | parsed: "+(cell.times.join(", ")||"none")+" | unmatched: "+(cell.unmatchedTimes.join(", ")||"none")).join("\n"):"No non-empty punch cells in the Deli record.";
           const rawHtml='<details class="deli-raw"><summary>'+(r.rawCells?r.rawCells.length:0)+' source cell(s)</summary><pre>'+esc(rawDetails)+'</pre></details>';
-          const previewKey=previewKeyFor(r),savedDecision=existingResolutions.get(previewKey);
+          const previewKey=previewKeyByRow.get(r),savedDecision=existingResolutions.get(previewKey);
           const decisionHtml=savedDecision?'<span class="deli-tag">'+esc(savedDecision.classification)+' · recorded</span>':(r.mapped&&r.issues.length?'<details class="deli-raw"><summary>Record decision</summary><label>Classification <select ><option value="">Choose…</option><option value="CONFIRMED_REST_DAY">Confirmed rest day</option><option value="CONFIRMED_HOLIDAY">Confirmed holiday</option><option value="MISSING_PUNCH">Missing punch</option><option value="EXPORT_ISSUE">Export issue</option><option value="ACCEPTED_WITH_EVIDENCE">Accepted with evidence</option><option value="OTHER">Other</option></select></label><textarea data-reason="'+previewKey+'" rows="2" placeholder="Reason / supporting context"></textarea><button class="secondary-button" type="button" data-resolve-key="'+esc(previewKey)+'">Save decision</button></details>':'—');
           return "<tr><td>"+esc(r.id)+"</td><td>"+esc(r.date)+"</td><td>"+esc(who)+"</td><td>"+esc(pairs)+"</td><td>"+rawHtml+"</td><td>"+esc(notes)+"</td><td>"+(r.issues.length?'<span class="deli-tag">'+esc(r.issues.join("; "))+"</span>":"Ready for review")+"</td><td>"+decisionHtml+"</td></tr>";
         }).join(""));
@@ -1140,12 +1248,16 @@ async function renderDeliAttendanceImportPage() {
       }
       body.onclick=async event=>{
         const button=event.target.closest("[data-resolve-key]");if(!button)return;
-        const key=button.getAttribute("data-resolve-key"),row=rows.find(item=>previewKeyFor(item)===key);if(!row||!row.mapped)return;
+        const key=button.getAttribute("data-resolve-key"),row=visibleRows.find(item=>previewKeyByRow.get(item)===key);if(!row||!row.mapped)return;
         const details=button.closest("details"),classification=details.querySelector("select").value,reason=details.querySelector("textarea").value.trim();
         if(!classification||!reason){message("Choose a classification and enter the reason before saving.","error");return;}
         button.disabled=true;button.textContent="Saving…";
         try{
-          const saved=await callPayrollApi("resolveAttendanceImportException",{sessionToken:token,previewKey:key,deviceId:device,biometricUserId:row.id,employeeId:row.mapped.employeeId,workDate:row.date,exceptionCode:row.issues.join("; "),classification,reason,sourceEvidence:{pairs:row.pairs,rawCells:row.rawCells||[],unmatchedTimes:row.unmatchedTimes||[],abnormal:row.ab||[],timeCard:row.timeCard||null,shiftCell:row.shiftCell||null,stat:row.stat||null,stiki:row.stiki||[],issues:row.issues}});
+          const sourceEvidence=buildCompactExceptionEvidence(row,key,device);
+          const evidenceJson=JSON.stringify(sourceEvidence);
+          if(evidenceJson.length>MAX_EXCEPTION_EVIDENCE_CHARS)
+            throw new Error("Evidence snapshot is "+evidenceJson.length+" characters; the safe client limit is "+MAX_EXCEPTION_EVIDENCE_CHARS+". No decision was submitted. Reduce oversized source detail or split the evidence workflow before retrying.");
+          const saved=await callPayrollApi("resolveAttendanceImportException",{sessionToken:token,previewKey:key,deviceId:device,biometricUserId:row.id,employeeId:row.mapped.employeeId,workDate:row.date,exceptionCode:row.issues.join("; "),classification,reason,sourceEvidence});
           existingResolutions.set(key,{previewKey:key,classification:classification,resolutionId:saved.resolutionId});
           details.innerHTML='<span class="deli-tag">'+esc(classification)+' · recorded</span><p class="deli-muted">Original source evidence was not changed.</p>';
           message("Administrator decision recorded for "+row.mapped.employeeId+" on "+row.date+".","success");
