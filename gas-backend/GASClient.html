@@ -1209,8 +1209,18 @@ async function renderDeliAttendanceImportPage() {
         if(key.length>240)throw new Error("The generated SHA-256 preview reference exceeds the backend's 240-character limit for biometric ID "+r.id+". Shorten the device or biometric ID reference and retry.");
         return key;
       };
+      const legacyPreviewKeyFor=r=>{
+        const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,stiki:r.stiki||[],configuration:{mappings,workSchedules,operatingSchedule,businessSettings:businessSettings.current||null},issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});
+        let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);
+        return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);
+      };
       const visibleRows=rows.slice(0,1500),chunkSize=150,previewKeyByRow=new Map();
-      for(const row of visibleRows)previewKeyByRow.set(row,await previewKeyFor(row));
+      for(const row of visibleRows){
+        const currentKey=await previewKeyFor(row),legacyKey=legacyPreviewKeyFor(row);
+        previewKeyByRow.set(row,currentKey);
+        if(existingResolutions.has(legacyKey)&&!existingResolutions.has(currentKey))
+          existingResolutions.set(currentKey,existingResolutions.get(legacyKey));
+      }
       for(let start=0;start<visibleRows.length;start+=chunkSize){
         const chunk=visibleRows.slice(start,start+chunkSize);
         body.insertAdjacentHTML("beforeend",chunk.map(r=>{
