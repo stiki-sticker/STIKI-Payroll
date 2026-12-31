@@ -1205,7 +1205,9 @@ async function renderDeliAttendanceImportPage() {
             stikiBiometric:r.stikiBiometricComparison||null,stikiTimeCard:r.stikiTimeCardComparison||null},
           issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing
         });
-        return "sha256:"+device+"|"+r.id+"|"+r.date+"|"+await sha256Hex(source);
+        const key="sha256:"+device+"|"+r.id+"|"+r.date+"|"+await sha256Hex(source);
+        if(key.length>240)throw new Error("The generated SHA-256 preview reference exceeds the backend's 240-character limit for biometric ID "+r.id+". Shorten the device or biometric ID reference and retry.");
+        return key;
       };
       const visibleRows=rows.slice(0,1500),chunkSize=150,previewKeyByRow=new Map();
       for(const row of visibleRows)previewKeyByRow.set(row,await previewKeyFor(row));
