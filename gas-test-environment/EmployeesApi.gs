@@ -44,6 +44,22 @@ function handleEmployeeApiAction_(action, body) {
     return updateEmployee_(actor, body.employeeId, body.employee || {});
   }
 
+  // Roster import is a two-step workflow: preview is read-only; commit
+  // requires server-side edit permission and an explicit confirmation flag.
+  if (action === "previewEmployeeRoster") {
+    requireEmployeeEditPermission_(authenticatedUser);
+    return previewEmployeeRoster_(body.employees);
+  }
+
+  if (action === "commitEmployeeRoster") {
+    requireEmployeeEditPermission_(authenticatedUser);
+    if (body.confirm !== true) {
+      throw new Error("Explicit confirmation is required before importing the employee roster.");
+    }
+    const actor = buildActorContext_(authenticatedUser);
+    return commitEmployeeRoster_(actor, body.employees);
+  }
+
   throw new Error("Employee action not available.");
 }
 
