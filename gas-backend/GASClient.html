@@ -1232,7 +1232,7 @@ async function renderDeliAttendanceImportPage() {
         return key;
       };
       const legacyPreviewKeyFor=r=>{
-        const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,stiki:r.stiki||[],configuration:{mappings,workSchedules,operatingScheduleHistory,businessSettingsHistory:operatingScheduleHistory},issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});
+        const source=JSON.stringify({pairs:r.pairs||[],rawCells:r.rawCells||[],ab:r.ab||[],timeCard:r.timeCard||null,shiftCell:r.shiftCell||null,stat:r.stat||null,stiki:r.stiki||[],configuration:{mappings,workSchedules,operatingSchedule:businessSettings.current&&businessSettings.current.days?businessSettings.current:null,businessSettings:businessSettings.current||null},issues:r.issues||[],sourceRowMissing:!!r.sourceRowMissing});
         let hash=2166136261;for(let i=0;i<source.length;i++)hash=Math.imul(hash^source.charCodeAt(i),16777619);
         return device+"|"+r.id+"|"+r.date+"|"+(hash>>>0).toString(16);
       };
