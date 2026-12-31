@@ -17,7 +17,7 @@ Branch: `codex/deli-importer-test-prep`
 
 Folder: `gas-test-environment/`
 
-The folder contains 47 files: 41 Apps Script `.gs` files, 3 HTML files, and this handoff/checklist documentation. Do not paste Markdown files into Apps Script.
+The folder contains 48 files: 43 Apps Script `.gs` files, 3 HTML files, and 2 Markdown handoff/checklist documents. Do not paste Markdown files into Apps Script.
 
 ### A. Runtime server-side files — install these
 
@@ -47,6 +47,7 @@ Create or replace each corresponding `.gs` file using the complete file content 
 22. `UserIdLogin.gs`
 23. `RandomService.gs`
 24. `FirebaseVerificationEvidenceApi.gs`
+25. `login.gs`
 
 These files provide the API entry points, authentication/authorization, employee and account services, attendance/import evidence, biometric mapping, schedules, holidays, audit and supporting services.
 
@@ -95,7 +96,7 @@ Use complete file contents. The client includes Firebase web SDK 13.5.1 and load
 ## Recommended paste order
 
 1. Preserve/export the existing test Apps Script project source.
-2. Replace/add the 24 runtime server-side files in section A.
+2. Replace/add the 25 runtime server-side files in section A.
 3. Replace/add the 13 support/diagnostic/archive files in section B.
 4. Add the 5 controlled test/migration utility files in section C only if you intend to mirror the full repository snapshot. Otherwise leave them in GitHub and do not add them to the runtime project.
 5. Replace/add the 3 HTML files in section D.
