@@ -738,11 +738,20 @@ async function renderDeliAttendanceImportPage() {
     return out;
   }
   function punch(value) {
-    const raw=text(value),lines=raw.split(/\n+/).map(s=>s.trim()).filter(Boolean),times=[];
+    const raw=text(value),lines=raw.split(/\n+/).map(s=>s.trim()).filter(Boolean),times=[],malformedTokens=[];
     const timePattern=/(?:^|\s)((?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\.\d+)?)(?=$|\s)/g;
-    lines.forEach(line=>{let match;while((match=timePattern.exec(line))!==null){const parts=match[1].split(":");times.push(parts[0].padStart(2,"0")+":"+parts[1]+(parts[2]?":"+parts[2]:""));}timePattern.lastIndex=0;});
+    const validToken=/^(?:[01]?\d|2[0-3]):[0-5]\d(?::[0-5]\d)?(?:\.\d+)?$/;
+    lines.forEach(line=>{
+      let match;
+      while((match=timePattern.exec(line))!==null){
+        const parts=match[1].split(":");
+        times.push(parts[0].padStart(2,"0")+":"+parts[1]+(parts[2]?":"+parts[2]:""));
+      }
+      timePattern.lastIndex=0;
+      line.split(/\s+/).filter(token=>token.includes(":")&&!validToken.test(token)).forEach(token=>malformedTokens.push({line,token}));
+    });
     const pairs=[];for(let j=0;j+1<times.length;j+=2)pairs.push({in:times[j],out:times[j+1]});
-    return {raw,lines,times,pairs,unmatchedTimes:times.length%2?times.slice(-1):[],incomplete:times.length%2===1,unreadable:lines.length>0&&times.length===0};
+    return {raw,lines,times,pairs,unmatchedTimes:times.length%2?times.slice(-1):[],incomplete:times.length%2===1,malformedTokens,unreadable:lines.length>0&&(times.length===0||malformedTokens.length>0)};
   }
   function parseRecord(wb,p) {
     const sn=wb.SheetNames.find(n=>/employee attendance record/i.test(n));if(!sn)throw Error("Employee Attendance Record sheet not found.");
@@ -754,7 +763,7 @@ async function renderDeliAttendanceImportPage() {
       for(let c=0;c<hdr.length;c++){const n=Number(hdr[c]);if(Number.isInteger(n)&&n>=1&&n<=31){while(cursor<dates.length&&Number(dates[cursor].slice(8,10))!==n)cursor++;if(cursor<dates.length){cols.push({c,date:dates[cursor]});cursor++;}}}
       if(cols.length!==dates.length)throw Error("Could not align date columns for biometric ID "+id+".");
       let end=i+2;while(end<rows.length&&!(rows[end]||[]).some(v=>/^user id\s*:?$/i.test(text(v))))end++;
-      cols.forEach(col=>{const pairs=[],rawCells=[],punches=[],unmatchedTimes=[];let incomplete=false,unreadable=false;for(let rr=i+2;rr<end;rr++){const cellValue=(rows[rr]||[])[col.c];if(text(cellValue)==="")continue;const x=punch(cellValue),cell=XLSXLib.utils.encode_cell({r:rr,c:col.c});rawCells.push({sheetRow:rr+1,sheetCell:cell,raw:x.raw,lines:x.lines,times:x.times,unmatchedTimes:x.unmatchedTimes});x.times.forEach((value,index)=>punches.push({value,sequence:index+1,source:{sheet:sn,row:rr+1,column:col.c+1,cell,raw:cellValue}}));pairs.push(...x.pairs);incomplete=incomplete||x.incomplete;unreadable=unreadable||x.unreadable;unmatchedTimes.push(...x.unmatchedTimes.map(value=>({sheetRow:rr+1,sheetCell:cell,value})));}
+      cols.forEach(col=>{const pairs=[],rawCells=[],punches=[],unmatchedTimes=[];let incomplete=false,unreadable=false;for(let rr=i+2;rr<end;rr++){const cellValue=(rows[rr]||[])[col.c];if(text(cellValue)==="")continue;const x=punch(cellValue),cell=XLSXLib.utils.encode_cell({r:rr,c:col.c});rawCells.push({sheetRow:rr+1,sheetCell:cell,raw:x.raw,lines:x.lines,times:x.times,unmatchedTimes:x.unmatchedTimes,malformedTokens:x.malformedTokens});x.times.forEach((value,index)=>punches.push({value,sequence:index+1,source:{sheet:sn,row:rr+1,column:col.c+1,cell,raw:cellValue}}));pairs.push(...x.pairs);incomplete=incomplete||x.incomplete;unreadable=unreadable||x.unreadable;unmatchedTimes.push(...x.unmatchedTimes.map(value=>({sheetRow:rr+1,sheetCell:cell,value})));}
         if(rawCells.length)out.push({id,name,date:col.date,pairs,punches,incomplete,unreadable,rawCells,unmatchedTimes,sourceRowMissing:false});});
       i=end;
     }
@@ -791,13 +800,23 @@ async function renderDeliAttendanceImportPage() {
   function parseStats(wb) {
     const sn=wb.SheetNames.find(n=>/attendance statistic table/i.test(n));if(!sn)throw Error("Attendance Statistic Table missing from Attendance Report.");
     const rows=XLSXLib.utils.sheet_to_json(wb.Sheets[sn],{header:1,raw:true,defval:""}),out=[];
-    for(let i=4;i<rows.length;i++){const r=rows[i]||[];if(text(r[0]))out.push({
-      id:text(r[0]),name:text(r[1]),department:text(r[2]),rawRow:r.slice(),
-      worktimeNormal:r[3],worktimeActual:r[4],lateTimes:r[5],lateMinutes:r[6],
-      earlyTimes:r[7],earlyMinutes:r[8],otNormal:r[9],otHoliday:r[10],
-      workdayNormal:r[11],workdayActual:r[12],absence:r[13],leave:r[14],
-      trip:r[15],additionalPay:r[16],leavePay:r[17],payroll:r[18],remark:r[19],
-      source:{sheet:sn,row:i+1,cells:r.map((v,c)=>cellSource(sn,i,c,v))}});
+    for(let i=4;i<rows.length;i++){
+      const r=rows[i]||[];
+      if(!text(r[0]))continue;
+      const workdayText=text(r[11]);
+      const workdayMatch=workdayText.match(/^\s*(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)\s*$/);
+      const workdayNormal=workdayMatch?Number(workdayMatch[1]):null;
+      const workdayActual=workdayMatch?Number(workdayMatch[2]):null;
+      out.push({
+        id:text(r[0]),name:text(r[1]),department:text(r[2]),rawRow:r.slice(),
+        worktimeNormal:r[3],worktimeActual:r[4],lateTimes:r[5],lateMinutes:r[6],
+        earlyTimes:r[7],earlyMinutes:r[8],otNormal:r[9],otHoliday:r[10],
+        workdayRaw:r[11],workdayNormal,workdayActual,
+        trip:r[12],absence:r[13],leave:r[14],workRate:r[15],
+        additionalPay:{normal:r[16],overtime:r[17],allowance:r[18]},
+        leavePay:{lateEarly:r[19],noPaidLeave:r[20],deduction:r[21]},
+        payroll:r[22],remark:r[23],
+        source:{sheet:sn,row:i+1,cells:r.map((v,c)=>cellSource(sn,i,c,v))}});
     }
     return out;
   }
@@ -1114,7 +1133,7 @@ async function renderDeliAttendanceImportPage() {
         if(stikiSequenceIssues.length)issues.push("STIKI Daily Time event sequence needs review ("+stikiSequenceIssues.length+")");
         if(stiki.length&&stikiBiometricComparison.unmatchedLeft.length)issues.push("STIKI event timestamps not found in biometric punches ("+stikiBiometricComparison.unmatchedLeft.length+")");
         if(stiki.length&&timeCard&&stikiTimeCardComparison.unmatchedLeft.length)issues.push("STIKI event timestamps not found in time-card slots ("+stikiTimeCardComparison.unmatchedLeft.length+")");
-        if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable punch cell");
+        if(r.incomplete)issues.push("Incomplete punch pair");if(r.unreadable)issues.push("Unreadable or malformed punch cell");
         if(!r.pairs.length)issues.push("No complete punch pair");if(ab.some(x=>/absence/i.test(x.remark)||/absence/i.test(x.early)))issues.push("Deli absence flag");
         const employeeId=mapped?String(mapped.employeeId||"").toUpperCase():"";
         const schedule=employeeId?scheduleIndex.get(employeeId+"|"+r.date):null;
