@@ -178,7 +178,7 @@ function validateScheduleEmployees_(entries) {
   rows.slice(1).forEach(row => {
     const id = normalizeEmployeeId_(row[map.Employee_ID]);
     if (ids.includes(id)) {
-      if (found[id]) throw new Error("Duplicate employee records detected for " + id + ".");
+      if (Object.prototype.hasOwnProperty.call(found, id)) throw new Error("Duplicate employee records detected for " + id + ".");
       found[id] = normalizeStatus_(row[map.Status]) === "ACTIVE";
     }
   });
@@ -198,7 +198,7 @@ function validateScheduleShifts_(entries) {
   rows.slice(1).forEach(row => {
     const id = String(row[map.Shift_ID] || "");
     if (ids.includes(id)) {
-      if (found[id]) throw new Error("Duplicate shift records detected for " + id + ".");
+      if (Object.prototype.hasOwnProperty.call(found, id)) throw new Error("Duplicate shift records detected for " + id + ".");
       found[id] = normalizeStatus_(row[map.Status]) === "ACTIVE";
     }
   });
