@@ -510,6 +510,7 @@ function approveDeliAttendanceImportBatch_(actor, body) {
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   let snapshot = null;
+  let rowSnapshots = [];
   try {
     const found = deliImportFindBatchLocked_(batchTarget, batchId);
     const batch = found.values;
@@ -524,6 +525,13 @@ function approveDeliAttendanceImportBatch_(actor, body) {
       throw new Error("The stored preview no longer matches its fingerprint. This batch cannot be approved.");
     }
     deliImportValidateStoredBatchLocked_(batch, batchTarget.map, rowTarget);
+    const storedRows = deliImportGetRowsLocked_(rowTarget, batchId);
+    rowSnapshots = storedRows.map(item => ({ rowNumber: item.rowNumber, values: item.values.slice() }));
+    storedRows.forEach(item => {
+      item.values[rowTarget.map.Status] = "APPROVED";
+      item.values[rowTarget.map.Result_Note] = "Preview approved by " + actor.userId + ".";
+      rowTarget.sheet.getRange(item.rowNumber, 1, 1, item.values.length).setValues([item.values]);
+    });
     snapshot = batch.slice();
     const now = new Date();
     batch[batchTarget.map.Status] = "APPROVED";
@@ -540,6 +548,10 @@ function approveDeliAttendanceImportBatch_(actor, body) {
       const found = deliImportFindBatchLocked_(batchTarget, batchId);
       batchTarget.sheet.getRange(found.rowNumber, 1, 1, snapshot.length).setValues([snapshot]);
     }
+    rowSnapshots.forEach(item => {
+      try { rowTarget.sheet.getRange(item.rowNumber, 1, 1, item.values.length).setValues([item.values]); }
+      catch (rollbackError) { console.error("Deli approval row rollback failed: " + rollbackError.message); }
+    });
     throw error;
   } finally {
     lock.releaseLock();
