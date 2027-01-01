@@ -149,35 +149,40 @@ function assignShift_(actor, data) {
   const employees = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const employeeMap = getHeaderMap_(employees);
   requireColumns_(employeeMap, ["Employee_ID", "Status"]);
-  const employeeRows = employees.getDataRange().getValues();
-  let foundEmployee = false;
-  for (let i = 1; i < employeeRows.length; i++) {
-    if (normalizeEmployeeId_(employeeRows[i][employeeMap.Employee_ID]) === employeeId) {
-      if (foundEmployee) throw new Error("Duplicate employee records detected.");
-      foundEmployee = normalizeStatus_(employeeRows[i][employeeMap.Status]) === "ACTIVE";
-    }
-  }
-  if (!foundEmployee) throw new Error("Active employee record not found.");
-
   const shiftSheet = getSheet_(APP_CONFIG.SHEETS.SHIFTS);
   const shiftMap = getHeaderMap_(shiftSheet);
   requireColumns_(shiftMap, ["Shift_ID", "Status"]);
-  const shiftRows = shiftSheet.getDataRange().getValues();
-  let activeShift = false;
-  for (let i = 1; i < shiftRows.length; i++) {
-    if (String(shiftRows[i][shiftMap.Shift_ID] || "") === shiftId) {
-      activeShift = normalizeStatus_(shiftRows[i][shiftMap.Status]) === "ACTIVE";
-    }
-  }
-  if (!activeShift) throw new Error("Active shift not found.");
-
   const sheet = getSheet_(APP_CONFIG.SHEETS.SHIFT_ASSIGNMENTS);
   const map = getHeaderMap_(sheet);
   requireColumns_(map, ["Assignment_ID", "Employee_ID", "Shift_ID", "Effective_From", "Effective_To", "Status", "Created_At", "Created_By"]);
+
   const lock = LockService.getScriptLock();
-  lock.waitLock(10000);
+  lock.waitLock(15000);
   let assignmentId;
   try {
+    // Re-read all eligibility data while holding the same lock as the assignment write.
+    const employeeRows = employees.getDataRange().getValues();
+    let employeeMatches = 0, activeEmployee = false;
+    for (let i = 1; i < employeeRows.length; i++) {
+      if (normalizeEmployeeId_(employeeRows[i][employeeMap.Employee_ID]) === employeeId) {
+        employeeMatches++;
+        activeEmployee = normalizeStatus_(employeeRows[i][employeeMap.Status]) === "ACTIVE";
+      }
+    }
+    if (employeeMatches > 1) throw new Error("Duplicate employee records detected.");
+    if (employeeMatches !== 1 || !activeEmployee) throw new Error("Active employee record not found.");
+
+    const shiftRows = shiftSheet.getDataRange().getValues();
+    let shiftMatches = 0, activeShift = false;
+    for (let i = 1; i < shiftRows.length; i++) {
+      if (String(shiftRows[i][shiftMap.Shift_ID] || "") === shiftId) {
+        shiftMatches++;
+        activeShift = normalizeStatus_(shiftRows[i][shiftMap.Status]) === "ACTIVE";
+      }
+    }
+    if (shiftMatches > 1) throw new Error("Duplicate shift records detected.");
+    if (shiftMatches !== 1 || !activeShift) throw new Error("Active shift not found.");
+
     const rows = sheet.getLastRow() > 1
       ? sheet.getRange(2, 1, sheet.getLastRow() - 1, sheet.getLastColumn()).getValues()
       : [];

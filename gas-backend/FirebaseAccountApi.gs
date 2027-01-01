@@ -60,7 +60,6 @@ function createFirebaseLinkedUserAccount_(actor, data) {
     throw new Error("Invalid account role.");
   }
 
-  // Check authorization before creating any external Firebase identity.
   const currentActor = assertActor_(actor);
   assertCanManageRole_(currentActor.role, role);
 
@@ -77,7 +76,6 @@ function createFirebaseLinkedUserAccount_(actor, data) {
     "Email_Verified", "Account_Generation"
   ]);
 
-  // Do an early duplicate check. The definitive check is repeated under lock.
   if (getUserByEmployeeId_(employeeId)) {
     throw new Error("An STIKI account already exists for this employee.");
   }
@@ -87,11 +85,6 @@ function createFirebaseLinkedUserAccount_(actor, data) {
   let newUserId = "";
 
   try {
-    // Send both emails before committing the STIKI authorization record.
-    // The employee verifies their address and chooses their own password.
-    sendFirebaseVerificationEmail_(firebaseIdentity.idToken);
-    sendFirebasePasswordResetEmail_(employee.email);
-
     const lock = LockService.getScriptLock();
     lock.waitLock(10000);
 
@@ -109,7 +102,6 @@ function createFirebaseLinkedUserAccount_(actor, data) {
         throw new Error("The employee email changed during provisioning. Please retry.");
       }
 
-      // Generate the ID inside the same lock that protects the append.
       newUserId = getNextStikiUserIdUnlocked_();
       const row = new Array(usersSheet.getLastColumn()).fill("");
 
@@ -138,16 +130,59 @@ function createFirebaseLinkedUserAccount_(actor, data) {
       lock.releaseLock();
     }
   } catch (error) {
-    // Avoid leaving an orphan Firebase identity when the STIKI account
-    // could not be committed. Rollback failure is logged for manual review.
     if (!accountWritten) {
-      deleteFirebaseIdentity_(firebaseIdentity.idToken);
+      // appendRow can commit remotely even if Apps Script reports a transport
+      // failure. Inspect the Users row before deleting the Firebase identity.
+      let committedIdentityFound = false;
+      try {
+        const latestAccount = getUserByEmployeeId_(employeeId);
+        if (latestAccount) {
+          const latestMap = getHeaderMap_(usersSheet);
+          const latestRow = usersSheet.getRange(
+            latestAccount.rowNumber, 1, 1, usersSheet.getLastColumn()
+          ).getValues()[0];
+          committedIdentityFound =
+            String(latestRow[latestMap.Firebase_UID] || "").trim() === firebaseIdentity.uid;
+        }
+      } catch (recoveryLookupError) {
+        console.error("Could not verify Firebase provisioning after an uncertain Users-sheet write: " + recoveryLookupError.message);
+      }
+
+      if (!committedIdentityFound) {
+        const rollbackSucceeded = deleteFirebaseIdentity_(firebaseIdentity.idToken);
+        if (!rollbackSucceeded) {
+          console.error(
+            "MANUAL RECOVERY REQUIRED: Firebase identity " + firebaseIdentity.uid +
+            " could not be deleted after STIKI account creation failed for employee " + employeeId + "."
+          );
+        }
+      } else {
+        console.error(
+          "STIKI Users row was committed despite a provisioning error; retained Firebase identity " +
+          firebaseIdentity.uid + " for employee " + employeeId + " to avoid breaking the linked account."
+        );
+      }
     }
     throw error;
   }
 
-  // The account is committed at this point. Send the branded invitation
-  // separately so a mail-delivery issue cannot roll back or hide the account.
+  // Send onboarding messages only after the STIKI Users row is committed.
+  // Email delivery failures must not delete or hide a valid linked account.
+  let emailVerificationSent = false;
+  let passwordSetupEmailSent = false;
+  try {
+    sendFirebaseVerificationEmail_(firebaseIdentity.idToken);
+    emailVerificationSent = true;
+  } catch (verificationError) {
+    console.error("Firebase verification email failed for " + employeeId + ": " + verificationError.message);
+  }
+  try {
+    sendFirebasePasswordResetEmail_(employee.email);
+    passwordSetupEmailSent = true;
+  } catch (resetError) {
+    console.error("Firebase password setup email failed for " + employeeId + ": " + resetError.message);
+  }
+
   let brandedInvitationEmailSent = false;
   try {
     sendBrandedEmployeeInvitation_(employeeId, newUserId);
@@ -167,6 +202,8 @@ function createFirebaseLinkedUserAccount_(actor, data) {
         employeeId: employeeId,
         role: role,
         email: employee.email,
+        emailVerificationSent: emailVerificationSent,
+        passwordSetupEmailSent: passwordSetupEmailSent,
         brandedInvitationEmailSent: brandedInvitationEmailSent
       }
     );
@@ -181,16 +218,12 @@ function createFirebaseLinkedUserAccount_(actor, data) {
     role: role,
     email: employee.email,
     status: APP_CONFIG.ACCOUNT_STATUS.ACTIVE,
-    emailVerificationSent: true,
-    passwordSetupEmailSent: true,
+    emailVerificationSent: emailVerificationSent,
+    passwordSetupEmailSent: passwordSetupEmailSent,
     brandedInvitationEmailSent: brandedInvitationEmailSent
   };
 }
 
-/**
- * Sends Firebase's password-reset email and revokes STIKI sessions.
- * No local password hashes are created or changed.
- */
 function sendFirebaseAccountPasswordReset_(actor, targetUserId) {
   const lock = LockService.getScriptLock();
   lock.waitLock(10000);
