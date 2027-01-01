@@ -308,6 +308,7 @@ function deliImportNormalizeEvent_(event, sequence, deviceId, periodStart, perio
     eventAt.toISOString(), sourceFile.sha256, sourceSheet, sourceRow
   ].join("|")).slice(0, 56);
   return {
+    deviceId: deviceId,
     employeeId: employeeId,
     biometricUserId: biometricUserId,
     workDate: workDate,
