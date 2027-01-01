@@ -1085,28 +1085,3 @@ function commitEmployeeRoster_(actor, input) {
       : "Employee roster committed, but audit logging needs administrator review."
   };
 }
-
-
-/**
- * One-time schema migration. Appends missing employee fields without moving,
- * deleting, or rewriting existing columns or employee records.
- * Run manually in the copied/test Apps Script project before testing.
- */
-function migrateEmployeeEmploymentColumns_() {
-  const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
-  const required = ["Employment_Category", "Last_Working_Day", "Employment_Details_Status"];
-  const lastColumn = Math.max(sheet.getLastColumn(), 1);
-  const headers = sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0]
-    .map(value => String(value || "").trim());
-  const missing = required.filter(name => !headers.includes(name));
-  if (missing.length) {
-    sheet.getRange(1, lastColumn + 1, 1, missing.length).setValues([missing]);
-  }
-  return {
-    ok: true,
-    added: missing,
-    message: missing.length
-      ? "Employment columns appended. Existing employee data and column order were preserved."
-      : "Employment columns already exist; no changes were needed."
-  };
-}
