@@ -567,42 +567,46 @@ function updateEmployee_(actor, employeeId, data) {
   if (data && data.lifecycleAction) {
     return updateEmployeeLifecycle_(currentActor, employeeId, data.lifecycleAction);
   }
+
   const id = normalizeEmployeeId_(employeeId);
   if (!id) throw new Error("Employee ID is required.");
+
   const employee = {
-    firstName: employeeDirectoryText_(data.firstName), middleName: employeeDirectoryText_(data.middleName),
-    lastName: employeeDirectoryText_(data.lastName), email: employeeDirectoryText_(data.email).toLowerCase(),
-    mobile: employeeDirectoryText_(data.mobile), departmentId: employeeDirectoryText_(data.departmentId),
-    positionId: employeeDirectoryText_(data.positionId), employmentType: employeeDirectoryText_(data.employmentType).toUpperCase(),
-    hireDate: employeeDirectoryText_(data.hireDate), basicSalary: data.basicSalary === "" || data.basicSalary == null ? "" : Number(data.basicSalary),
+    firstName: employeeDirectoryText_(data.firstName),
+    middleName: employeeDirectoryText_(data.middleName),
+    lastName: employeeDirectoryText_(data.lastName),
+    email: employeeDirectoryText_(data.email).toLowerCase(),
+    mobile: employeeDirectoryText_(data.mobile),
+    departmentId: employeeDirectoryText_(data.departmentId),
+    positionId: employeeDirectoryText_(data.positionId),
+    employmentType: employeeDirectoryText_(data.employmentType).toUpperCase(),
+    hireDate: employeeDirectoryText_(data.hireDate),
+    basicSalary: data.basicSalary === "" || data.basicSalary == null ? "" : Number(data.basicSalary),
     status: employeeDirectoryText_(data.status).toUpperCase(),
     employmentCategory: employeeDirectoryText_(data.employmentCategory).toUpperCase(),
     lastWorkingDay: employeeDirectoryText_(data.lastWorkingDay)
   };
+
   if (!employee.firstName || !employee.lastName) throw new Error("First name and last name are required.");
   if (employee.firstName.length > 100 || employee.middleName.length > 100 || employee.lastName.length > 100) throw new Error("Name fields must be 100 characters or fewer.");
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(employee.email) || employee.email.length > 254) throw new Error("Enter a valid employee email address.");
   if (!employee.departmentId || !employee.positionId) throw new Error("Select a department and position.");
-  if (![ "FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL" ].includes(employee.employmentType)) throw new Error("Select a valid employment type.");
+  if (!["FULL_TIME", "PART_TIME", "CONTRACTUAL", "CASUAL"].includes(employee.employmentType)) throw new Error("Select a valid employment type.");
   if (!employeeRosterIsValidDate_(employee.hireDate)) throw new Error("Enter a valid hire date.");
   if (employee.basicSalary !== "" && (!Number.isFinite(employee.basicSalary) || employee.basicSalary < 0)) throw new Error("Basic salary must be a valid non-negative amount.");
-  if (![ "ACTIVE", "INACTIVE" ].includes(employee.status)) throw new Error("Select a valid employee status.");
-  if (employee.employmentCategory &&
-      !APP_CONFIG.EMPLOYMENT_CATEGORIES.includes(employee.employmentCategory)) {
+  if (!["ACTIVE", "INACTIVE"].includes(employee.status)) throw new Error("Select a valid employee status.");
+  if (employee.employmentCategory && !APP_CONFIG.EMPLOYMENT_CATEGORIES.includes(employee.employmentCategory)) {
     throw new Error("Select a valid employment category.");
   }
-  if (employee.lastWorkingDay && !employeeRosterIsValidDate_(employee.lastWorkingDay)) {
-    throw new Error("Enter a valid last working day.");
-  }
-  if (employee.status === "ACTIVE" && employee.lastWorkingDay) {
-    throw new Error("An active employee cannot have a last working day.");
-  }
+  if (employee.lastWorkingDay && !employeeRosterIsValidDate_(employee.lastWorkingDay)) throw new Error("Enter a valid last working day.");
+  if (employee.status === "ACTIVE" && employee.lastWorkingDay) throw new Error("An active employee cannot have a last working day.");
   if (employee.lastWorkingDay && employee.hireDate && employee.lastWorkingDay < employee.hireDate) {
     throw new Error("Last working day cannot be earlier than the hire date.");
   }
 
-  // The Edit Profile status field must use the same lifecycle path as the
-  // directory actions so linked account access cannot become out of sync.
+  // Lifecycle transitions also update the linked sign-in account and therefore
+  // remain on the dedicated lifecycle path. Profile fields are written only
+  // after that transition succeeds.
   const existingEmployee = getEmployeeForEdit_(id);
   if (existingEmployee.status !== employee.status) {
     let lifecycleAction = "";
@@ -618,15 +622,24 @@ function updateEmployee_(actor, employeeId, data) {
 
   const sheet = getSheet_(APP_CONFIG.SHEETS.EMPLOYEES);
   const map = getHeaderMap_(sheet);
-  requireColumns_(map, ["Employee_ID","First_Name","Middle_Name","Last_Name","Email","Mobile","Department_ID","Position_ID","Employment_Type","Hire_Date","Basic_Salary","Status","Updated_At","Permanently_Deleted_At","Employment_Category","Last_Working_Day","Employment_Details_Status"]);
-  const lock = LockService.getScriptLock(); lock.waitLock(10000);
-  let rowNumber;
+  requireColumns_(map, [
+    "Employee_ID", "First_Name", "Middle_Name", "Last_Name", "Email",
+    "Mobile", "Department_ID", "Position_ID", "Employment_Type", "Hire_Date",
+    "Basic_Salary", "Status", "Updated_At", "Permanently_Deleted_At",
+    "Employment_Category", "Last_Working_Day", "Employment_Details_Status"
+  ]);
+
+  const lock = LockService.getScriptLock();
+  lock.waitLock(10000);
   try {
-    const freshActor = requireEmployeeEditPermission_(actor);
+    requireEmployeeEditPermission_(actor);
     validateEmployeeDepartmentPosition_(employee.departmentId, employee.positionId);
+
     const values = sheet.getDataRange().getValues();
+    let rowNumber = 0;
     let originalEmail = "";
-    for (let i=1;i<values.length;i++) {
+
+    for (let i = 1; i < values.length; i++) {
       const existingId = normalizeEmployeeId_(values[i][map.Employee_ID]);
       if (existingId === id) {
         if (rowNumber) throw new Error("Duplicate Employee_ID detected.");
@@ -636,24 +649,57 @@ function updateEmployee_(actor, employeeId, data) {
         rowNumber = i + 1;
         originalEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
       }
-      const existingEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
-      if (existingId !== id && existingEmail && existingEmail === employee.email) throw new Error("Another employee record already uses this email address.");
-    }
-    if (!rowNumber) throw new Error("Employee record not found.");
-    if (originalEmail && originalEmail !== employee.email && getUserByEmployeeId_(id)) throw new Error("This employee email is linked to a sign-in account. Update the Firebase account email workflow before changing it here.");
-    const set = (column, value) => sheet.getRange(rowNumber, map[column]+1).setValue(value);
-    set("First_Name",employee.firstName); set("Middle_Name",employee.middleName); set("Last_Name",employee.lastName);
-    set("Email",employee.email); set("Mobile",employee.mobile); set("Department_ID",employee.departmentId); set("Position_ID",employee.positionId);
-    set("Employment_Type",employee.employmentType); set("Hire_Date",new Date(employee.hireDate+"T00:00:00"));
-    set("Basic_Salary",employee.basicSalary); set("Status",employee.status); set("Updated_At",new Date());
-    if (map.Employment_Category !== undefined) set("Employment_Category",employee.employmentCategory);
-    if (map.Last_Working_Day !== undefined) set("Last_Working_Day",employee.lastWorkingDay ? new Date(employee.lastWorkingDay+"T00:00:00") : "");
-    if (map.Employment_Details_Status !== undefined) set("Employment_Details_Status", employee.employmentType && employee.hireDate ? "VERIFIED" : "PENDING_VERIFICATION");
-  } finally { lock.releaseLock(); }
-  writeAuditLog_(currentActor.userId,currentActor.role,"UPDATE_EMPLOYEE","EMPLOYEE",id,{departmentId:employee.departmentId,positionId:employee.positionId});
-  return {ok:true,employeeId:id,message:"Employee record updated successfully."};
-}
 
+      const existingEmail = employeeDirectoryText_(values[i][map.Email]).toLowerCase();
+      if (existingId !== id && existingEmail && existingEmail === employee.email) {
+        throw new Error("Another employee record already uses this email address.");
+      }
+    }
+
+    if (!rowNumber) throw new Error("Employee record not found.");
+    if (originalEmail && originalEmail !== employee.email && getUserByEmployeeId_(id)) {
+      throw new Error("This employee email is linked to a sign-in account. Update the Firebase account email workflow before changing it here.");
+    }
+
+    // Build one complete row write. Preserve any existing formulas in columns
+    // outside the employee fields being edited, avoiding a partially updated
+    // profile if one of several individual setValue calls fails.
+    const rowRange = sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn());
+    const row = rowRange.getValues()[0];
+    const formulas = rowRange.getFormulas()[0];
+    const nextRow = row.map((value, index) => formulas[index] || value);
+    const set = (column, value) => { nextRow[map[column]] = value; };
+
+    set("First_Name", employee.firstName);
+    set("Middle_Name", employee.middleName);
+    set("Last_Name", employee.lastName);
+    set("Email", employee.email);
+    set("Mobile", employee.mobile);
+    set("Department_ID", employee.departmentId);
+    set("Position_ID", employee.positionId);
+    set("Employment_Type", employee.employmentType);
+    set("Hire_Date", new Date(employee.hireDate + "T00:00:00"));
+    set("Basic_Salary", employee.basicSalary);
+    set("Status", employee.status);
+    set("Updated_At", new Date());
+    set("Employment_Category", employee.employmentCategory);
+    set("Last_Working_Day", employee.lastWorkingDay
+      ? new Date(employee.lastWorkingDay + "T00:00:00") : "");
+    set("Employment_Details_Status",
+      employee.employmentType && employee.hireDate ? "VERIFIED" : "PENDING_VERIFICATION");
+
+    rowRange.setValues([nextRow]);
+  } finally {
+    lock.releaseLock();
+  }
+
+  writeAuditLog_(currentActor.userId, currentActor.role, "UPDATE_EMPLOYEE", "EMPLOYEE", id, {
+    departmentId: employee.departmentId,
+    positionId: employee.positionId
+  });
+
+  return { ok: true, employeeId: id, message: "Employee record updated successfully." };
+}
 
 /** Returns edit-form fields only after the edit permission has been verified. */
 function getEmployeeForEdit_(employeeId) {
