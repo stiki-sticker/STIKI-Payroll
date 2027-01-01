@@ -636,6 +636,117 @@ async function renderDeliAttendanceImportPage() {
     updateProgress(ok?100:Number($id("deli-progress-bar").getAttribute("aria-valuenow")||0),ok?"Preview ready":"Preview stopped",detail,ok?5:currentProgressStep,ok?"done":"failed");
     if(ok)[...$id("deli-progress-steps").children].forEach((node,index)=>{node.className="deli-progress-step done";node.textContent="✓ "+(index+1)+". "+progressSteps[index];});
   }
+  let latestBatchDraft=null;
+  async function deliFileSha256(file) {
+    if(!window.crypto||!window.crypto.subtle)throw Error("Secure file fingerprinting is unavailable in this browser.");
+    const digest=await window.crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+    return [...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,"0")).join("");
+  }
+  async function refreshDeliReviewQueue() {
+    const body=$id("deli-review-body"),note=$id("deli-review-message");
+    if(!body)return;
+    body.innerHTML="<tr><td colspan=\"8\">Loading review queue…</td></tr>";
+    try{
+      const result=await callPayrollApi("listDeliAttendanceImportBatches",{sessionToken:token,limit:100});
+      const batches=Array.isArray(result.batches)?result.batches:[];
+      note.textContent=batches.length+" import batch(es) found.";
+      body.innerHTML=batches.map(batch=>{
+        const actions=[
+          '<button class="secondary-button" type="button" data-deli-view="'+esc(batch.batchId)+'">View evidence</button>',
+          batch.status==="PENDING_REVIEW"?'<button class="secondary-button" type="button" data-deli-approve="'+esc(batch.batchId)+'">Approve</button>':"",
+          batch.status==="PENDING_REVIEW"?'<button class="secondary-button" type="button" data-deli-reject="'+esc(batch.batchId)+'">Reject</button>':"",
+          batch.status==="APPROVED"?'<button class="primary-button" type="button" data-deli-commit="'+esc(batch.batchId)+'">Commit</button>':""
+        ].filter(Boolean).join(" ");
+        return "<tr><td>"+esc(batch.batchId.slice(0,8))+"</td><td>"+esc(batch.periodStart+" to "+batch.periodEnd)+"</td><td>"+esc(batch.deviceId)+"</td><td>"+Number(batch.eventCount||0)+"</td><td>"+esc(batch.status)+"</td><td>"+esc(batch.submittedBy)+"</td><td>"+esc(batch.approvedBy||"—")+"</td><td>"+actions+"</td></tr>";
+      }).join("")||'<tr><td colspan="8">No Deli import batches have been submitted.</td></tr>';
+    }catch(error){note.textContent=error.message||"Could not load review queue.";body.innerHTML="";}
+  }
+  async function showDeliBatchEvidence(batchId) {
+    const target=$id("deli-review-detail");
+    target.textContent="Loading batch evidence…";
+    try{
+      const result=await callPayrollApi("getDeliAttendanceImportBatch",{sessionToken:token,batchId});
+      const batch=result.batch,events=Array.isArray(batch.events)?batch.events:[];
+      const files=Array.isArray(batch.sourceFiles)?batch.sourceFiles:[];
+      target.innerHTML='<h3>Batch evidence — '+esc(batch.batchId)+'</h3>'+
+        '<p class="deli-muted">Status: '+esc(batch.status)+' · Fingerprint: '+esc(batch.previewFingerprint)+'</p>'+
+        '<p class="deli-muted">Submitted by '+esc(batch.submittedBy)+' at '+esc(batch.submittedAt)+' · Approved by '+esc(batch.approvedBy||"Not yet approved")+'</p>'+
+        '<h4>Source files</h4><ul>'+files.map(file=>'<li>'+esc(file.name)+' · '+esc(file.size)+' bytes · SHA-256 '+esc(file.sha256)+'</li>').join("")+'</ul>'+
+        '<div class="deli-table-wrap"><table class="deli-table"><thead><tr><th>Employee</th><th>Work date</th><th>Event</th><th>Timestamp</th><th>Source row</th><th>Evidence</th><th>Result</th></tr></thead><tbody>'+
+        events.map(item=>'<tr><td>'+esc(item.employeeId)+' / '+esc(item.biometricUserId)+'</td><td>'+esc(item.workDate)+'</td><td>'+esc(item.eventType)+'</td><td>'+esc(item.eventAt)+'</td><td>'+esc(item.sourceFileName)+' · '+esc(item.sourceSheet)+' · '+esc(item.sourceRow)+'</td><td><details class="deli-raw"><summary>View raw evidence</summary><pre>'+esc(JSON.stringify(item.sourceEvidence,null,2))+'</pre></details></td><td>'+esc(item.status)+' '+esc(item.resultNote||"")+'</td></tr>').join("")+
+        '</tbody></table></div>';
+    }catch(error){target.textContent=error.message||"Could not load batch evidence.";}
+  }
+  async function submitDeliPreviewForReview() {
+    if(!latestBatchDraft)throw Error("Run the Deli preview again before submitting it for review.");
+    const {files,period,device,rows,recordSheetName}=latestBatchDraft;
+    const blockers=rows.filter(row=>{
+      if(!row.pairs.length)return false;
+      const decision=latestBatchDraft.resolutions.get(latestBatchDraft.previewKeyFor(row));
+      return !row.mapped||row.incomplete||row.unreadable||row.sourceRowMissing||
+        (row.issues.length&&(!decision||decision.classification!=="ACCEPTED_WITH_EVIDENCE"));
+    });
+    if(blockers.length){
+      throw Error(blockers.length+" punch row(s) still need a valid mapping, complete punches, or an ACCEPTED_WITH_EVIDENCE decision. Resolve them before submitting.");
+    }
+    const events=[];
+    const fileHash=await deliFileSha256(files[0]);
+    for(const row of rows){
+      if(!row.mapped||!row.pairs.length)continue;
+      const punches=[];
+      (row.rawCells||[]).forEach(cell=>(cell.times||[]).forEach(time=>punches.push({time:String(time),cell:cell})));
+      if(punches.length<2||punches.length%2)throw Error("Incomplete punch sequence for biometric ID "+row.id+" on "+row.date+".");
+      const schedule=row.schedule;
+      const toMinutes=value=>{const parts=String(value||"").split(":").map(Number);return parts.length>=2?parts[0]*60+parts[1]:NaN;};
+      const shiftStart=schedule&&schedule.shift?toMinutes(schedule.shift.startTime):NaN;
+      const shiftEnd=schedule&&schedule.shift?toMinutes(schedule.shift.endTime):NaN;
+      const overnight=Number.isFinite(shiftStart)&&Number.isFinite(shiftEnd)&&shiftEnd<shiftStart;
+      punches.forEach((punch,index)=>{
+        const parts=punch.time.split(":");
+        const hour=Number(parts[0]),minute=Number(parts[1]),second=Number(parts[2]||0);
+        if(!Number.isInteger(hour)||hour<0||hour>23||!Number.isInteger(minute)||minute<0||minute>59||!Number.isInteger(second)||second<0||second>59){
+          throw Error("Invalid parsed punch time for "+row.id+" on "+row.date+".");
+        }
+        let eventDate=row.date;
+        if(overnight&&hour*60+minute<shiftStart){
+          const next=new Date(row.date+"T00:00:00Z");next.setUTCDate(next.getUTCDate()+1);eventDate=next.toISOString().slice(0,10);
+        }
+        const eventType=index===0?"TIME_IN":index===punches.length-1?"TIME_OUT":index%2===1?"BREAK_START":"BREAK_END";
+        const decision=latestBatchDraft.resolutions.get(latestBatchDraft.previewKeyFor(row));
+        events.push({
+          employeeId:row.mapped.employeeId,
+          biometricUserId:row.id,
+          workDate:row.date,
+          eventType:eventType,
+          eventAt:eventDate+"T"+String(hour).padStart(2,"0")+":"+String(minute).padStart(2,"0")+":"+String(second).padStart(2,"0")+"+08:00",
+          sourceFileName:files[0].name,
+          sourceFileSha256:fileHash,
+          sourceSheet:recordSheetName,
+          sourceRow:punch.cell.sheetRow,
+          sourceEvidence:{
+            rawCell:punch.cell.raw,
+            rawLines:punch.cell.lines,
+            parsedTimes:punch.cell.times,
+            punchIndex:index+1,
+            employeeName:row.name||"",
+            exceptionDecision:decision?{classification:decision.classification,reason:decision.reason||""}:null
+          }
+        });
+      });
+    }
+    if(!events.length)throw Error("No valid mapped punch events are available to submit.");
+    if(events.length>500)throw Error("This preview contains "+events.length+" events. Split the source reporting period into smaller batches of 500 events or fewer.");
+    const sourceFiles=[];
+    for(const file of files)sourceFiles.push({name:file.name,size:file.size,sha256:await deliFileSha256(file)});
+    const result=await callPayrollApi("createDeliAttendanceImportBatch",{
+      sessionToken:token,deviceId:device,periodStart:period.start,periodEnd:period.end,
+      sourceFiles:sourceFiles,events:events,blockingIssues:[]
+    });
+    latestBatchDraft=null;
+    $id("deli-submit-review").disabled=true;
+    message("Preview submitted for independent review. Batch "+result.batchId+". No attendance events have been written.","success");
+    await refreshDeliReviewQueue();
+  }
   $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
   let XLSXLib = null;
   const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
