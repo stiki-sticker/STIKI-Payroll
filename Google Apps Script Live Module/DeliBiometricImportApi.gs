@@ -878,7 +878,8 @@ function deliImportBatchPublic_(row, map) {
     committedBy: String(row[map.Committed_By] || ""),
     committedAt: deliImportTimestamp_(row[map.Committed_At]),
     eventCount: Number(row[map.Event_Count] || 0),
-    duplicateCount: Number(row[map.Duplicate_Count] || 0)
+    duplicateCount: Number(row[map.Duplicate_Count] || 0),
+    failureDetailsJson: String(row[map.Failure_Details_JSON] || "")
   };
 }
 
