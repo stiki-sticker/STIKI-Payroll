@@ -48,7 +48,7 @@ function saveHoliday_(actor,body) {
         if(rowNumber)throw new Error("Duplicate Holiday_ID detected.");
         rowNumber=i+2;
       }
-      if(String(row[map.Holiday_Date]||"")===date&&String(row[map.Region]||"PH").toUpperCase()===region&&String(row[map.Status]||"ACTIVE").toUpperCase()==="ACTIVE"&&String(row[map.Holiday_ID]||"").trim()!==id) {
+      if(holidayDateString_(row[map.Holiday_Date])===date&&String(row[map.Region]||"PH").toUpperCase()===region&&String(row[map.Status]||"ACTIVE").toUpperCase()==="ACTIVE"&&String(row[map.Holiday_ID]||"").trim()!==id) {
         throw new Error("An active holiday already exists for this date and region.");
       }
     });
