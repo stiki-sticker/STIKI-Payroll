@@ -257,8 +257,12 @@ function createEmployee_(actor, data) {
       userId: linkedAccount.userId,
       employeeId: employeeId,
       email: employee.email,
-      emailVerificationSent: true,
-      passwordSetupEmailSent: true,
+      // The provisioning call threw, so delivery cannot be asserted from
+      // the linked account row alone. Report conservatively rather than
+      // telling the administrator that either message was sent.
+      emailVerificationSent: false,
+      passwordSetupEmailSent: false,
+      brandedInvitationEmailSent: false,
       status: linkedAccount.status
     };
   }
