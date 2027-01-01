@@ -956,3 +956,32 @@ function deliImportAddDays_(dateText, days) {
   date.setUTCDate(date.getUTCDate() + days);
   return date.toISOString().slice(0, 10);
 }
+
+/**
+ * Appends audit evidence while the caller already holds ScriptLock.
+ * Do not call writeAuditLog_() from an importer transaction: it acquires
+ * the same script lock and can deadlock or time out.
+ */
+function appendAuditLogLocked_(actorUserId, actorRole, action, entityType, entityId, details) {
+  const sheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, [
+    "Log_ID", "Timestamp", "Actor_User_ID", "Actor_Role",
+    "Action", "Entity_Type", "Entity_ID", "Details"
+  ]);
+
+  const row = new Array(sheet.getLastColumn()).fill("");
+  row[map.Log_ID] = Utilities.getUuid();
+  row[map.Timestamp] = new Date();
+  row[map.Actor_User_ID] = actorUserId || "SYSTEM";
+  row[map.Actor_Role] = actorRole || "SYSTEM";
+  row[map.Action] = action || "UNKNOWN_ACTION";
+  row[map.Entity_Type] = entityType || "";
+  row[map.Entity_ID] = entityId || "";
+  row[map.Details] = typeof details === "string"
+    ? details
+    : JSON.stringify(details || {});
+
+  sheet.appendRow(row);
+  return { ok: true };
+}
