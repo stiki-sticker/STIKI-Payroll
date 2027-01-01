@@ -1013,7 +1013,7 @@ async function renderDeliAttendanceImportPage() {
       const workSchedules=Array.isArray(scheduleResult.schedules)?scheduleResult.schedules:[];
       const holidayResult=await callPayrollApi("listHolidays",{sessionToken:token});
       const holidayRecords=Array.isArray(holidayResult.holidays)?holidayResult.holidays:[];
-      const activePhilippineHolidays=holidayRecords.filter(item=>String(item.status||"").toUpperCase()==="ACTIVE"&&String(item.region||"PH").trim().toUpperCase()==="PH"&&/^\\d{4}-\\d{2}-\\d{2}$/.test(String(item.holidayDate||"")));
+      const activePhilippineHolidays=holidayRecords.filter(item=>String(item.status||"").toUpperCase()==="ACTIVE"&&String(item.region||"PH").trim().toUpperCase()==="PH"&&/^\d{4}-\d{2}-\d{2}$/.test(String(item.holidayDate||"")));
       const eventEmployeeIds=[...new Set(mappings
         .filter(m=>String(m.deviceId||"").trim().toUpperCase()===device.toUpperCase())
         .map(m=>String(m.employeeId||"").trim().toUpperCase()).filter(Boolean))];
