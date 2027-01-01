@@ -92,19 +92,23 @@ function resolveAttendanceImportException_(actor, body) {
     ? JSON.stringify(body.sourceEvidence) : "{}";
   if (evidence.length > 20000) throw new Error("Source evidence is too large to store.");
 
-  const target = getAttendanceImportExceptionSheet_(true);
-  const { sheet, map } = target;
-  const auditSheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
-  const auditMap = getHeaderMap_(auditSheet);
-  requireColumns_(auditMap, [
-    "Log_ID", "Timestamp", "Actor_User_ID", "Actor_Role",
-    "Action", "Entity_Type", "Entity_ID", "Details"
-  ]);
-
+  // Keep first-time sheet creation and both evidence writes under one lock.
+  // This prevents concurrent requests from racing to create the sheet or
+  // recording a resolution without its matching audit event.
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
+  let sheet = null;
   let appendedRow = 0;
   try {
+    const target = getAttendanceImportExceptionSheet_(true);
+    sheet = target.sheet;
+    const map = target.map;
+    const auditSheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
+    const auditMap = getHeaderMap_(auditSheet);
+    requireColumns_(auditMap, [
+      "Log_ID", "Timestamp", "Actor_User_ID", "Actor_Role",
+      "Action", "Entity_Type", "Entity_ID", "Details"
+    ]);
     const now = new Date();
     const resolutionId = Utilities.getUuid();
     const row = new Array(sheet.getLastColumn()).fill("");
@@ -139,7 +143,7 @@ function resolveAttendanceImportException_(actor, body) {
     auditSheet.appendRow(auditRow);
     return { ok: true, resolutionId: resolutionId, message: "Exception review decision recorded. Original punch evidence was not changed." };
   } catch (error) {
-    if (appendedRow && sheet.getLastRow() >= appendedRow) sheet.deleteRow(appendedRow);
+    if (sheet && appendedRow && sheet.getLastRow() >= appendedRow) sheet.deleteRow(appendedRow);
     throw error;
   } finally {
     lock.releaseLock();
