@@ -232,15 +232,24 @@ function listAttendanceEvents_(employeeId, body) {
 
 function attendanceEventPublic_(row, map) {
   const at = row[map.Event_At] instanceof Date
-    ? Utilities.formatDate(row[map.Event_At], APP_CONFIG.TIME_ZONE, "yyyy-MM-dd'T'HH:mm:ssXXX")
+    ? Utilities.formatDate(
+        row[map.Event_At],
+        APP_CONFIG.TIME_ZONE,
+        "yyyy-MM-dd'T'HH:mm:ssXXX"
+      )
     : String(row[map.Event_At] || "");
+
   return {
     eventId: String(row[map.Event_ID] || ""),
     requestId: String(row[map.Request_ID] || ""),
-    employeeId: normalizeEmployeeId_(row[map.Employee_ID]),
+    employeeId: normalizeEmployeeId_(
+      row[map.Employee_ID]
+    ),
     eventType: String(row[map.Event_Type] || ""),
     eventAt: at,
-    workDate: attendanceWorkDate_(row[map.Work_Date]),
+    workDate: attendanceWorkDate_(
+      row[map.Work_Date]
+    ),
     source: String(row[map.Source] || ""),
     deviceId: map.Device_ID !== undefined ? String(row[map.Device_ID] || "") : "",
     actorUserId: map.Actor_User_ID !== undefined ? String(row[map.Actor_User_ID] || "") : "",
@@ -253,6 +262,10 @@ function attendanceEventPublic_(row, map) {
   };
 }
 
+
+/**
+ * Normalizes a stored work date to YYYY-MM-DD.
+ */
 function attendanceWorkDate_(value) {
   if (value instanceof Date && !isNaN(value.getTime())) {
     return Utilities.formatDate(value, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
