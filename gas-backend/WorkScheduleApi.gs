@@ -102,9 +102,6 @@ function saveWorkScheduleEntries_(actor, entries) {
     unique[key] = true;
   });
 
-  validateScheduleEmployees_(normalized);
-  validateScheduleShifts_(normalized);
-
   const sheet = getSheet_(APP_CONFIG.SHEETS.WORK_SCHEDULES);
   const map = getHeaderMap_(sheet);
   requireColumns_(map, [
@@ -116,6 +113,10 @@ function saveWorkScheduleEntries_(actor, entries) {
   lock.waitLock(15000);
   let saved = 0;
   try {
+    // Re-read employee and shift eligibility while holding the write lock.
+    validateScheduleEmployees_(normalized);
+    validateScheduleShifts_(normalized);
+
     const lastRow = sheet.getLastRow();
     const rows = lastRow > 1
       ? sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues()
