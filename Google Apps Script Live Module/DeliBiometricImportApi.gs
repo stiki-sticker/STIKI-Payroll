@@ -424,12 +424,21 @@ function deliImportValidateEventsAgainstCurrentData_(events) {
       "TIME_OUT": []
     };
     let last = "";
+    let previousTimestamp = null;
     sequence.forEach(event => {
+      const timestamp = event.eventAt.getTime();
+      if (previousTimestamp !== null && timestamp <= previousTimestamp) {
+        throw new Error("Punch timestamps must be strictly increasing for " + key + ".");
+      }
       if (!validNext[last] || !validNext[last].includes(event.eventType)) {
         throw new Error("Invalid Deli punch sequence for " + key + ". Review the punch order before approval.");
       }
+      previousTimestamp = timestamp;
       last = event.eventType;
     });
+    if (last !== "TIME_OUT") {
+      throw new Error("A complete imported shift must end with TIME_OUT for " + key + ".");
+    }
   });
 }
 
@@ -460,7 +469,10 @@ function deliImportIsOvernightShift_(employeeId, workDate) {
   );
   if (selected.length !== 1) return false;
   const minutes = value => {
-    const match = String(value || "").match(/^(\d{1,2}):(\d{2})/);
+    const text = value instanceof Date
+      ? Utilities.formatDate(value, APP_CONFIG.TIME_ZONE, "HH:mm")
+      : String(value || "");
+    const match = text.match(/^(\d{1,2}):(\d{2})/);
     return match ? Number(match[1]) * 60 + Number(match[2]) : NaN;
   };
   const start = minutes(selected[0][shiftTarget.map.Start_Time]);
