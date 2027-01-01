@@ -132,6 +132,20 @@ function dispatchApiAction_(action, body) {
     return handleBiometricMappingApiAction_(action, body);
   }
 
+  // Approved Deli biometric import batches: submit, review, approve and commit.
+  const deliAttendanceImportActions = [
+    "createDeliAttendanceImportBatch",
+    "listDeliAttendanceImportBatches",
+    "getDeliAttendanceImportBatch",
+    "approveDeliAttendanceImportBatch",
+    "rejectDeliAttendanceImportBatch",
+    "commitDeliAttendanceImportBatch"
+  ];
+
+  if (deliAttendanceImportActions.includes(action)) {
+    return handleDeliBiometricImportApiAction_(action, body);
+  }
+
   // Attendance events and employee attendance history.
   const attendanceActions = [
     "recordAttendanceEvent",
