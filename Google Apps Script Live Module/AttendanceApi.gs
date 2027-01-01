@@ -1,11 +1,13 @@
 /**
  * STIKI Payroll - Attendance Event API
  *
- * Initial personal-device attendance service.
- * Kiosk authentication and biometric imports are deliberately not enabled
- * until their device-specific trust and import formats are verified.
+ * Attendance event service for personal clocking and approved Deli imports.
+ * Personal clocking remains authenticated to the employee's own account.
+ * Deli biometric imports use the separate admin/developer two-person review
+ * workflow in DeliBiometricImportApi.gs; this API does not bypass that workflow.
  *
- * Events are append-only. The server supplies all timestamps and employee IDs.
+ * Events are append-only. The server supplies authoritative personal-event
+ * timestamps and employee IDs; imported events retain source-row provenance.
  */
 
 function handleAttendanceApiAction_(action, body) {
