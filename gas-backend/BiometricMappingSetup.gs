@@ -122,3 +122,57 @@ function setupBiometricMappingsSheet() {
 
   return result;
 }
+
+function testBiometricMappingReadOnly() {
+  const results = {
+    diagnostic: "Biometric Mapping Read-Only Test",
+    checks: []
+  };
+
+  try {
+    const sheet = getSheet_(
+      APP_CONFIG.SHEETS.BIOMETRIC_MAPPINGS
+    );
+
+    const map = getHeaderMap_(sheet);
+
+    requireColumns_(map, [
+      "Mapping_ID",
+      "Device_ID",
+      "Biometric_User_ID",
+      "Employee_ID",
+      "Effective_From",
+      "Effective_To",
+      "Status",
+      "Created_By",
+      "Created_At",
+      "Updated_By",
+      "Updated_At"
+    ]);
+
+    results.checks.push({
+      check: "Mapping sheet structure",
+      status: "PASS"
+    });
+
+    results.checks.push({
+      check: "Mapping API handler exists",
+      status:
+        typeof handleBiometricMappingApiAction_ === "function"
+          ? "PASS"
+          : "FAIL"
+    });
+
+    results.overallStatus = results.checks.every(
+      item => item.status === "PASS"
+    ) ? "READY" : "FAILED";
+
+  } catch (error) {
+    results.overallStatus = "FAILED";
+    results.error = error.message;
+  }
+
+  console.log(JSON.stringify(results, null, 2));
+
+  return results;
+}
