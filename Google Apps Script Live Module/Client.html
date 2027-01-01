@@ -1053,7 +1053,7 @@ async function renderDeliAttendanceImportPage() {
         button.disabled=true;button.textContent="Saving…";
         try{
           const saved=await callPayrollApi("resolveAttendanceImportException",{sessionToken:token,previewKey:key,deviceId:device,biometricUserId:row.id,employeeId:row.mapped.employeeId,workDate:row.date,exceptionCode:row.issues.join("; "),classification,reason,sourceEvidence:{pairs:row.pairs,rawCells:row.rawCells||[],unmatchedTimes:row.unmatchedTimes||[],abnormal:row.ab||[],issues:row.issues}});
-          existingResolutions.set(key,{previewKey:key,classification:classification,resolutionId:saved.resolutionId});
+          existingResolutions.set(key,{previewKey:key,classification:classification,reason:reason,resolutionId:saved.resolutionId});
           details.innerHTML='<span class="deli-tag">'+esc(classification)+' · recorded</span><p class="deli-muted">Original source evidence was not changed.</p>';
           message("Administrator decision recorded for "+row.mapped.employeeId+" on "+row.date+".","success");
         }catch(error){button.disabled=false;button.textContent="Save decision";message(error.message||"Could not save exception decision.","error");}
