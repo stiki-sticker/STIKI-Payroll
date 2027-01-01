@@ -701,14 +701,18 @@ async function renderDeliAttendanceImportPage() {
       const shiftStart=schedule&&schedule.shift?toMinutes(schedule.shift.startTime):NaN;
       const shiftEnd=schedule&&schedule.shift?toMinutes(schedule.shift.endTime):NaN;
       const overnight=Number.isFinite(shiftStart)&&Number.isFinite(shiftEnd)&&shiftEnd<shiftStart;
+      let crossedMidnight=false,previousMinutes=null;
       punches.forEach((punch,index)=>{
         const parts=punch.time.split(":");
         const hour=Number(parts[0]),minute=Number(parts[1]),second=Number(parts[2]||0);
         if(!Number.isInteger(hour)||hour<0||hour>23||!Number.isInteger(minute)||minute<0||minute>59||!Number.isInteger(second)||second<0||second>59){
           throw Error("Invalid parsed punch time for "+row.id+" on "+row.date+".");
         }
+        const currentMinutes=hour*60+minute;
+        if(overnight&&previousMinutes!==null&&currentMinutes<previousMinutes)crossedMidnight=true;
+        previousMinutes=currentMinutes;
         let eventDate=row.date;
-        if(overnight&&hour*60+minute<shiftStart){
+        if(crossedMidnight){
           const next=new Date(row.date+"T00:00:00Z");next.setUTCDate(next.getUTCDate()+1);eventDate=next.toISOString().slice(0,10);
         }
         const eventType=index===0?"TIME_IN":index===punches.length-1?"TIME_OUT":index%2===1?"BREAK_START":"BREAK_END";
