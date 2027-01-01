@@ -233,11 +233,16 @@ async function renderEmployeesPage() {
     '<div><label for="employee-department">Department *</label><select id="employee-department" name="departmentId" required><option value="">Loading departments…</option></select></div>' +
     '<div><label for="employee-position">Position *</label><select id="employee-position" name="positionId" required disabled><option value="">Select a department first</option></select></div>' +
     '<div><label for="employee-employment-type">Employment type *</label><select id="employee-employment-type" name="employmentType" required><option value="">Loading options…</option></select></div>' +
+    '<div><label for="employee-employment-category">Employment category</label><select id="employee-employment-category" name="employmentCategory"><option value="">Not specified</option></select></div>' +
     '<div><label for="employee-hire-date">Hire date *</label><input id="employee-hire-date" name="hireDate" type="date" required></div>' +
     '<div><label for="employee-basic-salary">Basic salary (optional)</label><input id="employee-basic-salary" name="basicSalary" type="number" min="0" step="0.01" inputmode="decimal"></div></div>' +
     '<p class="form-help">Employee ID and STIKI User ID are generated automatically. The employee receives email verification and password-setup instructions. Their password is never stored in the payroll database.</p>' +
     '<div class="employee-form-actions"><button class="primary-button" id="create-employee-button" type="submit">Create employee and account</button><button class="secondary-button" id="cancel-employee-create" type="button">Cancel</button></div></form></div>' +
     '<p id="employee-create-message" class="auth-message" role="status" hidden></p></section>' +
+    '<section class="content-card" id="employee-roster-section" hidden><div class="section-heading"><div><h2>Employee-only roster import</h2><p>Preview and validate records before writing. This does not create STIKI accounts, send invitations, or create biometric mappings.</p></div></div>' +
+    '<label for="employee-roster-json">Roster data (JSON)</label><textarea id="employee-roster-json" rows="16" spellcheck="false" style="width:100%;font-family:ui-monospace,monospace;font-size:13px"></textarea>' +
+    '<div class="employee-form-actions"><button class="secondary-button" id="preview-employee-roster" type="button">Preview and validate</button><button class="primary-button" id="commit-employee-roster" type="button" disabled>Commit validated roster</button></div>' +
+    '<p id="employee-roster-message" class="auth-message" role="status" hidden></p><div id="employee-roster-preview"></div></section>' +
     '<section class="content-card"><div class="section-heading"><div><h2>Employee directory</h2><p>Employee information from the STIKI database.</p></div>' +
     '<button class="secondary-button" id="refresh-employees" type="button">Refresh</button></div>' +
     '<p id="employees-message" class="auth-message" role="status" hidden></p><div id="employees-list">Loading employees…</div></section>';
@@ -246,9 +251,18 @@ async function renderEmployeesPage() {
   const departmentSelect = $("employee-department");
   const positionSelect = $("employee-position");
   const typeSelect = $("employee-employment-type");
+  const categorySelect = $("employee-employment-category");
   const createMessage = $("employee-create-message");
   const list = $("employees-list");
   const directoryMessage = $("employees-message");
+  const rosterSection = $("employee-roster-section");
+  const rosterInput = $("employee-roster-json");
+  const rosterMessage = $("employee-roster-message");
+  const rosterPreview = $("employee-roster-preview");
+  const rosterPreviewButton = $("preview-employee-roster");
+  const rosterCommitButton = $("commit-employee-roster");
+  let rosterPreviewRows = null;
+  let rosterPreviewSource = "";
   let positions = [];
 
   const createPanel = $("employee-create-panel");
@@ -288,12 +302,17 @@ async function renderEmployeesPage() {
       const departments = Array.isArray(result.departments) ? result.departments : [];
       positions = Array.isArray(result.positions) ? result.positions : [];
       const employmentTypes = Array.isArray(result.employmentTypes) ? result.employmentTypes : [];
+      const employmentCategories = Array.isArray(result.employmentCategories) ? result.employmentCategories : [];
       window.__stikiEmployeeDepartments = departments;
+      window.__stikiEmploymentCategories = employmentCategories;
       departmentSelect.innerHTML = '<option value="">Select a department</option>' +
         departments.map(item => '<option value="' + escapeHtml(item.departmentId) + '">' +
           escapeHtml(item.departmentName) + '</option>').join("");
       typeSelect.innerHTML = '<option value="">Select employment type</option>' +
         employmentTypes.map(value => '<option value="' + escapeHtml(value) + '">' +
+          escapeHtml(value.replace(/_/g, " ")) + '</option>').join("");
+      categorySelect.innerHTML = '<option value="">Not specified</option>' +
+        employmentCategories.map(value => '<option value="' + escapeHtml(value) + '">' +
           escapeHtml(value.replace(/_/g, " ")) + '</option>').join("");
       if (!departments.length) {
         departmentSelect.innerHTML = '<option value="">No active departments available</option>';
@@ -302,6 +321,7 @@ async function renderEmployeesPage() {
     } catch (error) {
       departmentSelect.innerHTML = '<option value="">Could not load departments</option>';
       typeSelect.innerHTML = '<option value="">Could not load options</option>';
+      categorySelect.innerHTML = '<option value="">Could not load options</option>';
       createMessage.textContent = error.message || "Could not load employee form options.";
       createMessage.className = "auth-message error";
       createMessage.hidden = false;
@@ -323,6 +343,7 @@ async function renderEmployeesPage() {
       const canManageEmployees = window.__stikiCanEditEmployees === true;
       const createSection = $("employee-create-section");
       if (createSection) createSection.hidden = !canManageEmployees;
+      if (rosterSection) rosterSection.hidden = !canManageEmployees;
       const employees = employeeRecords;
       const canManage = window.__stikiCanEditEmployees === true;
       const query = employeeSearch.trim().toLocaleLowerCase();
@@ -352,7 +373,8 @@ async function renderEmployeesPage() {
         '<div style="overflow-x:auto"><table class="data-table" style="width:100%;border-collapse:collapse">' +
         '<thead><tr><th style="text-align:left;padding:12px">Employee</th><th style="text-align:left;padding:12px">Department</th>' +
         '<th style="text-align:left;padding:12px">Position</th><th style="text-align:left;padding:12px">Employment type</th>' +
-        '<th style="text-align:left;padding:12px">Hire date</th><th style="text-align:left;padding:12px">Status</th>' +
+        '<th style="text-align:left;padding:12px">Category</th><th style="text-align:left;padding:12px">Hire date</th>' +
+        '<th style="text-align:left;padding:12px">Last working day</th><th style="text-align:left;padding:12px">Status</th>' +
         '<th style="text-align:left;padding:12px">Actions</th></tr></thead><tbody>' +
         visible.map(employee => {
           const id=escapeHtml(employee.employeeId||'');
@@ -369,7 +391,8 @@ async function renderEmployeesPage() {
           }
           return '<tr><td style="padding:12px"><strong>'+escapeHtml(employee.fullName||'Unnamed employee')+'</strong><br><small>'+id+'</small></td>' +
             '<td style="padding:12px">'+escapeHtml(employee.departmentName||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.positionTitle||'—')+'</td>' +
-            '<td style="padding:12px">'+escapeHtml(employee.employmentType||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.hireDate||'—')+'</td>' +
+            '<td style="padding:12px">'+escapeHtml(employee.employmentType||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.employmentCategory||'—')+'</td>' +
+            '<td style="padding:12px">'+escapeHtml(employee.hireDate||'—')+'</td><td style="padding:12px">'+escapeHtml(employee.lastWorkingDay||'—')+'</td>' +
             '<td style="padding:12px">'+escapeHtml(status||'—')+'</td><td style="padding:12px;white-space:nowrap">'+actions+'</td></tr>';
         }).join('')+'</tbody></table></div>';
     } catch (error) {
@@ -751,7 +774,9 @@ async function renderEmployeesPage() {
         '<div><label>Department *</label><select name="departmentId" required></select></div>' +
         '<div><label>Position *</label><select name="positionId" required></select></div>' +
         '<div><label>Employment type *</label><select name="employmentType" required></select></div>' +
+        '<div><label>Employment category</label><select name="employmentCategory"><option value="">Not specified</option></select></div>' +
         '<div><label>Hire date *</label><input name="hireDate" type="date" required></div>' +
+        '<div><label>Last working day</label><input name="lastWorkingDay" type="date"></div>' +
         '<div><label>Basic salary</label><input name="basicSalary" type="number" min="0" step="0.01"></div>' +
         '<div><label>Status *</label><select name="status"><option value="ACTIVE">Active</option><option value="INACTIVE">Inactive</option></select></div>' +
         '</div><p id="employee-edit-message" class="auth-message" role="status" hidden></p></form></div>' +
@@ -764,6 +789,7 @@ async function renderEmployeesPage() {
       const set = (name,value) => { editForm.elements[name].value = value || ""; };
       set("firstName",employee.firstName); set("middleName",employee.middleName); set("lastName",employee.lastName);
       set("email",employee.email||""); set("mobile",employee.mobile||""); set("hireDate",employee.hireDate);
+      set("lastWorkingDay",employee.lastWorkingDay); set("employmentCategory",employee.employmentCategory);
       set("basicSalary",employee.basicSalary); set("status",employee.status);
       editForm.elements.departmentId.innerHTML = '<option value="">Select department</option>' +
         (window.__stikiEmployeeDepartments||[]).map(x=>'<option value="'+escapeHtml(x.departmentId)+'">'+escapeHtml(x.departmentName)+'</option>').join("");
@@ -778,6 +804,9 @@ async function renderEmployeesPage() {
       editForm.elements.employmentType.innerHTML=["FULL_TIME","PART_TIME","CONTRACTUAL","CASUAL"]
         .map(x=>'<option value="'+x+'">'+x.replace(/_/g," ")+'</option>').join("");
       editForm.elements.employmentType.value=employee.employmentType;
+      editForm.elements.employmentCategory.innerHTML='<option value="">Not specified</option>' +
+        (window.__stikiEmploymentCategories||[]).map(x=>'<option value="'+escapeHtml(x)+'">'+escapeHtml(x.replace(/_/g," "))+'</option>').join("");
+      editForm.elements.employmentCategory.value=employee.employmentCategory||"";
       editForm.elements.departmentId.addEventListener("change",updatePositionOptions);
 
       let closing = false;
@@ -837,6 +866,100 @@ async function renderEmployeesPage() {
     return;
   });
 
+  const initialDeliRoster = [
+    {employeeId:"EMP-004",firstName:"Erica",middleName:"",lastName:"Dela Rosa",departmentId:"DEPT-005",positionId:"POS-021",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"",basicSalary:"",status:"ACTIVE"},
+    {employeeId:"EMP-005",firstName:"Jhusley",middleName:"Pauleen",lastName:"Song",departmentId:"DEPT-005",positionId:"POS-021",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"",basicSalary:"",status:"ACTIVE"},
+    {employeeId:"EMP-006",firstName:"Cherry",middleName:"U.",lastName:"Padilla",departmentId:"DEPT-009",positionId:"POS-020",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"",basicSalary:"",status:"ACTIVE"},
+    {employeeId:"EMP-007",firstName:"Renato",middleName:"S.D.",lastName:"Bautista Jr.",departmentId:"DEPT-005",positionId:"POS-021",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"",basicSalary:"",status:"ACTIVE"},
+    {employeeId:"EMP-008",firstName:"Romiel",middleName:"S.D.",lastName:"Dongel",departmentId:"DEPT-005",positionId:"POS-021",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"2026-12-23",basicSalary:"",status:"INACTIVE"},
+    {employeeId:"EMP-009",firstName:"Mary Joy",middleName:"",lastName:"Jagong",departmentId:"DEPT-005",positionId:"POS-021",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"",basicSalary:"",status:"ACTIVE"},
+    {employeeId:"EMP-010",firstName:"Khristine Faith",middleName:"V.",lastName:"Juan",departmentId:"DEPT-005",positionId:"POS-021",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"",basicSalary:"",status:"ACTIVE"},
+    {employeeId:"EMP-011",firstName:"Wenalyn",middleName:"De Los",lastName:"Santos",departmentId:"DEPT-005",positionId:"POS-021",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"",basicSalary:"",status:"ACTIVE"},
+    {employeeId:"EMP-012",firstName:"Raiza",middleName:"",lastName:"Brigino",departmentId:"DEPT-005",positionId:"POS-021",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"",basicSalary:"",status:"ACTIVE"},
+    {employeeId:"EMP-013",firstName:"Rhian Mae",middleName:"D.",lastName:"Meneses",departmentId:"DEPT-005",positionId:"POS-021",employmentType:"",employmentCategory:"",hireDate:"",lastWorkingDay:"",basicSalary:"",status:"ACTIVE"}
+  ];
+  rosterInput.value = JSON.stringify(initialDeliRoster, null, 2);
+  rosterInput.addEventListener("input", () => {
+    rosterPreviewRows = null;
+    rosterPreviewSource = "";
+    rosterCommitButton.disabled = true;
+    rosterPreview.innerHTML = "";
+    rosterMessage.hidden = true;
+  });
+  rosterPreviewButton.addEventListener("click", async () => {
+    rosterPreviewButton.disabled = true;
+    rosterPreviewButton.textContent = "Validating…";
+    rosterCommitButton.disabled = true;
+    rosterMessage.hidden = true;
+    try {
+      const parsed = JSON.parse(rosterInput.value);
+      const result = await callPayrollApi({
+        action:"previewEmployeeRoster",
+        sessionToken:session.token,
+        employees:parsed
+      });
+      rosterPreviewRows = parsed;
+      rosterPreviewSource = rosterInput.value;
+      rosterCommitButton.disabled = result.valid !== true;
+      rosterMessage.textContent = result.message + " " + result.validCount + " valid, " + result.invalidCount + " invalid.";
+      rosterMessage.className = "auth-message " + (result.valid ? "success" : "error");
+      rosterMessage.hidden = false;
+      rosterPreview.innerHTML = '<div class="employee-roster-preview-list">' +
+        result.rows.map(row => '<article class="employee-history-item"><strong>' +
+          escapeHtml(row.employee.employeeId + " · " + [row.employee.firstName,row.employee.middleName,row.employee.lastName].filter(Boolean).join(" ")) +
+          '</strong><p>' + escapeHtml(row.employee.departmentId + " / " + row.employee.positionId) +
+          ' · ' + escapeHtml(row.employee.status) + '</p>' +
+          '<p>Employment details: <strong>' + escapeHtml(row.employee.employmentDetailsStatus || "PENDING_VERIFICATION") + '</strong></p>' +
+          (row.errors.length ? '<ul>' + row.errors.map(error => '<li>' + escapeHtml(error) + '</li>').join("") + '</ul>' :
+            '<p class="auth-message success">Ready to import</p>') + '</article>').join("") +
+        '</div>';
+    } catch (error) {
+      rosterPreviewRows = null;
+      rosterPreviewSource = "";
+      rosterMessage.textContent = error.message || "Roster JSON could not be validated.";
+      rosterMessage.className = "auth-message error";
+      rosterMessage.hidden = false;
+      rosterPreview.innerHTML = "";
+    } finally {
+      rosterPreviewButton.disabled = false;
+      rosterPreviewButton.textContent = "Preview and validate";
+    }
+  });
+  rosterCommitButton.addEventListener("click", async () => {
+    if (!rosterPreviewRows || rosterPreviewSource !== rosterInput.value) {
+      rosterMessage.textContent = "Run preview again after making any changes.";
+      rosterMessage.className = "auth-message error";
+      rosterMessage.hidden = false;
+      rosterCommitButton.disabled = true;
+      return;
+    }
+    if (!confirm("Commit " + rosterPreviewRows.length + " employee records? This creates employee rows only. No accounts, invitations, or biometric mappings will be created.")) return;
+    rosterCommitButton.disabled = true;
+    rosterCommitButton.textContent = "Committing…";
+    try {
+      const result = await callPayrollApi({
+        action:"commitEmployeeRoster",
+        sessionToken:session.token,
+        confirm:true,
+        employees:rosterPreviewRows
+      });
+      rosterMessage.textContent = result.message + " Imported: " + result.importedCount + ". Audit logged: " + (result.auditLogged ? "Yes" : "No") + (result.auditWarning ? " · " + result.auditWarning : "");
+      rosterMessage.className = "auth-message " + (result.auditLogged ? "success" : "error");
+      rosterMessage.hidden = false;
+      rosterPreviewRows = null;
+      rosterPreviewSource = "";
+      employeeRecords = null;
+      await loadEmployees();
+    } catch (error) {
+      rosterMessage.textContent = error.message || "Roster import failed.";
+      rosterMessage.className = "auth-message error";
+      rosterMessage.hidden = false;
+      rosterCommitButton.disabled = false;
+    } finally {
+      rosterCommitButton.textContent = "Commit validated roster";
+    }
+  });
+
   departmentSelect.addEventListener("change", updatePositions);
   form.addEventListener("submit", async event => {
     event.preventDefault();
@@ -854,6 +977,7 @@ async function renderEmployeesPage() {
       departmentId: departmentSelect.value,
       positionId: positionSelect.value,
       employmentType: typeSelect.value,
+      employmentCategory: categorySelect.value,
       hireDate: $("employee-hire-date").value,
       basicSalary: $("employee-basic-salary").value
     };
