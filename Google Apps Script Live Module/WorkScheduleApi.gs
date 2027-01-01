@@ -102,9 +102,6 @@ function saveWorkScheduleEntries_(actor, entries) {
     unique[key] = true;
   });
 
-  validateScheduleEmployees_(normalized);
-  validateScheduleShifts_(normalized);
-
   const sheet = getSheet_(APP_CONFIG.SHEETS.WORK_SCHEDULES);
   const map = getHeaderMap_(sheet);
   requireColumns_(map, [
@@ -116,6 +113,10 @@ function saveWorkScheduleEntries_(actor, entries) {
   lock.waitLock(15000);
   let saved = 0;
   try {
+    // Recheck employee and shift eligibility while holding the write lock.
+    validateScheduleEmployees_(normalized);
+    validateScheduleShifts_(normalized);
+
     const lastRow = sheet.getLastRow();
     const rows = lastRow > 1
       ? sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues()
@@ -177,7 +178,7 @@ function validateScheduleEmployees_(entries) {
   rows.slice(1).forEach(row => {
     const id = normalizeEmployeeId_(row[map.Employee_ID]);
     if (ids.includes(id)) {
-      if (found[id]) throw new Error("Duplicate employee records detected for " + id + ".");
+      if (Object.prototype.hasOwnProperty.call(found, id)) throw new Error("Duplicate employee records detected for " + id + ".");
       found[id] = normalizeStatus_(row[map.Status]) === "ACTIVE";
     }
   });
@@ -197,7 +198,7 @@ function validateScheduleShifts_(entries) {
   rows.slice(1).forEach(row => {
     const id = String(row[map.Shift_ID] || "");
     if (ids.includes(id)) {
-      if (found[id]) throw new Error("Duplicate shift records detected for " + id + ".");
+      if (Object.prototype.hasOwnProperty.call(found, id)) throw new Error("Duplicate shift records detected for " + id + ".");
       found[id] = normalizeStatus_(row[map.Status]) === "ACTIVE";
     }
   });
