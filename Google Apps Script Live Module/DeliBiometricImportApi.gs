@@ -344,9 +344,10 @@ function deliImportValidateEventsAgainstCurrentData_(events) {
       employeeStatus[id] = normalizeStatus_(row[employeeTarget.map.Status]);
     }
   });
+  const grouped = {};
   events.forEach(event => {
     const matches = mappingRows.filter(row =>
-      String(row[mappingTarget.map.Device_ID] || "").trim().toUpperCase() === event.deviceId?.toUpperCase() &&
+      String(row[mappingTarget.map.Device_ID] || "").trim().toUpperCase() === String(event.deviceId || "").trim().toUpperCase() &&
       String(row[mappingTarget.map.Biometric_User_ID] || "").trim().toUpperCase() === event.biometricUserId.toUpperCase() &&
       String(row[mappingTarget.map.Status] || "").trim().toUpperCase() === "ACTIVE" &&
       biometricMappingDate_(row[mappingTarget.map.Effective_From]) <= event.workDate &&
@@ -359,7 +360,70 @@ function deliImportValidateEventsAgainstCurrentData_(events) {
     if (employeeStatus[event.employeeId] !== "ACTIVE") {
       throw new Error("Employee " + event.employeeId + " is missing, duplicated, or not ACTIVE.");
     }
+    const localDate = Utilities.formatDate(event.eventAt, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");
+    if (localDate !== event.workDate &&
+        (localDate !== deliImportAddDays_(event.workDate, 1) ||
+         !deliImportIsOvernightShift_(event.employeeId, event.workDate))) {
+      throw new Error("An after-midnight punch is not supported by the employee's assigned overnight shift: " +
+        event.employeeId + " on " + event.workDate + ".");
+    }
+    const key = event.employeeId + "|" + event.workDate;
+    if (!grouped[key]) grouped[key] = [];
+    grouped[key].push(event);
   });
+
+  Object.keys(grouped).forEach(key => {
+    const sequence = grouped[key].slice().sort((a, b) => a.eventAt.getTime() - b.eventAt.getTime());
+    const validNext = {
+      "": ["TIME_IN"],
+      "TIME_IN": ["BREAK_START", "TIME_OUT"],
+      "BREAK_START": ["BREAK_END"],
+      "BREAK_END": ["BREAK_START", "TIME_OUT"],
+      "TIME_OUT": []
+    };
+    let last = "";
+    sequence.forEach(event => {
+      if (!validNext[last] || !validNext[last].includes(event.eventType)) {
+        throw new Error("Invalid Deli punch sequence for " + key + ". Review the punch order before approval.");
+      }
+      last = event.eventType;
+    });
+  });
+}
+
+function deliImportIsOvernightShift_(employeeId, workDate) {
+  const scheduleTarget = deliImportGetSheet_(APP_CONFIG.SHEETS.WORK_SCHEDULES, [
+    "Employee_ID", "Work_Date", "Day_Type", "Shift_ID", "Status"
+  ]);
+  const shiftTarget = deliImportGetSheet_(APP_CONFIG.SHEETS.SHIFTS, [
+    "Shift_ID", "Start_Time", "End_Time", "Status"
+  ]);
+  const schedules = scheduleTarget.sheet.getLastRow() > 1
+    ? scheduleTarget.sheet.getRange(2, 1, scheduleTarget.sheet.getLastRow() - 1, scheduleTarget.sheet.getLastColumn()).getValues()
+    : [];
+  const matches = schedules.filter(row =>
+    normalizeEmployeeId_(row[scheduleTarget.map.Employee_ID]) === employeeId &&
+    attendanceWorkDate_(row[scheduleTarget.map.Work_Date]) === workDate &&
+    String(row[scheduleTarget.map.Day_Type] || "").toUpperCase() === "WORK" &&
+    String(row[scheduleTarget.map.Status] || "").toUpperCase() === "ACTIVE"
+  );
+  if (matches.length !== 1) return false;
+  const shiftId = String(matches[0][scheduleTarget.map.Shift_ID] || "");
+  const shifts = shiftTarget.sheet.getLastRow() > 1
+    ? shiftTarget.sheet.getRange(2, 1, shiftTarget.sheet.getLastRow() - 1, shiftTarget.sheet.getLastColumn()).getValues()
+    : [];
+  const selected = shifts.filter(row =>
+    String(row[shiftTarget.map.Shift_ID] || "") === shiftId &&
+    String(row[shiftTarget.map.Status] || "").toUpperCase() === "ACTIVE"
+  );
+  if (selected.length !== 1) return false;
+  const minutes = value => {
+    const match = String(value || "").match(/^(\d{1,2}):(\d{2})/);
+    return match ? Number(match[1]) * 60 + Number(match[2]) : NaN;
+  };
+  const start = minutes(selected[0][shiftTarget.map.Start_Time]);
+  const end = minutes(selected[0][shiftTarget.map.End_Time]);
+  return Number.isFinite(start) && Number.isFinite(end) && end < start;
 }
 
 function listDeliAttendanceImportBatches_(actor, body) {
