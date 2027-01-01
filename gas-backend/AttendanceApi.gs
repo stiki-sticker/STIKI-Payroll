@@ -192,6 +192,16 @@ function recordAttendanceEvent_(user, body) {
           throw new Error("Request ID is already in use.");
         }
 
+        const existingEvent = {
+          eventId: String(values[i][map.Event_ID] || ""),
+          employeeId: employeeId,
+          eventType: String(values[i][map.Event_Type] || "").toUpperCase(),
+          workDate: attendanceWorkDate_(values[i][map.Work_Date]),
+          source: String(values[i][map.Source] || "")
+        };
+        // Repair a missing audit row on an idempotent retry. This helper
+        // expects the attendance script lock to already be held.
+        ensureAttendanceEventAuditUnlocked_(user, existingEvent);
         return {
           ok: true,
           duplicate: true,
@@ -278,35 +288,66 @@ function recordAttendanceEvent_(user, body) {
       source: "PERSONAL"
     };
 
+    // Commit the event audit while the same script lock is held. If this
+    // append fails after the event append, a retry finds the event above and
+    // repairs the missing audit entry without creating a duplicate.
+    ensureAttendanceEventAuditUnlocked_(user, eventResult);
+
   } finally {
     lock.releaseLock();
   }
-
-  // The event lock must be released before audit logging.
-  // Audit.gs obtains its own script lock.
-  const actorRole = String(user.role || "")
-    .trim()
-    .toUpperCase();
-
-  writeAuditLog_(
-    user.userId,
-    actorRole,
-    "RECORD_ATTENDANCE_EVENT",
-    "ATTENDANCE",
-    eventResult.eventId,
-    {
-      employeeId: employeeId,
-      eventType: eventType,
-      workDate: eventResult.workDate,
-      source: "PERSONAL"
-    }
-  );
 
   return {
     ok: true,
     duplicate: false,
     event: eventResult
   };
+}
+
+
+/**
+ * Ensures one audit entry exists for an attendance event.
+ * Caller MUST hold LockService.getScriptLock(); this function deliberately
+ * does not acquire the lock again.
+ */
+function ensureAttendanceEventAuditUnlocked_(user, event) {
+  const sheet = getSheet_(APP_CONFIG.SHEETS.AUDIT_LOGS);
+  const map = getHeaderMap_(sheet);
+  requireColumns_(map, [
+    "Log_ID", "Timestamp", "Actor_User_ID", "Actor_Role",
+    "Action", "Entity_Type", "Entity_ID", "Details"
+  ]);
+
+  const lastRow = sheet.getLastRow();
+  const existing = lastRow > 1
+    ? sheet.getRange(2, 1, lastRow - 1, sheet.getLastColumn()).getValues()
+    : [];
+  for (let i = 0; i < existing.length; i++) {
+    if (
+      String(existing[i][map.Action] || "") === "RECORD_ATTENDANCE_EVENT" &&
+      String(existing[i][map.Entity_Type] || "") === "ATTENDANCE" &&
+      String(existing[i][map.Entity_ID] || "") === String(event.eventId)
+    ) {
+      return { ok: true, alreadyRecorded: true };
+    }
+  }
+
+  const row = new Array(sheet.getLastColumn()).fill("");
+  row[map.Log_ID] = Utilities.getUuid();
+  row[map.Timestamp] = new Date();
+  row[map.Actor_User_ID] = user.userId || "SYSTEM";
+  row[map.Actor_Role] = String(user.role || "SYSTEM").trim().toUpperCase();
+  row[map.Action] = "RECORD_ATTENDANCE_EVENT";
+  row[map.Entity_Type] = "ATTENDANCE";
+  row[map.Entity_ID] = event.eventId;
+  row[map.Details] = JSON.stringify({
+    employeeId: event.employeeId,
+    eventType: event.eventType,
+    workDate: event.workDate,
+    source: event.source || "PERSONAL"
+  });
+  sheet.appendRow(row);
+  return { ok: true, alreadyRecorded: false };
 }
 
 
