@@ -573,14 +573,15 @@ async function renderDeliAttendanceImportPage() {
     '@media(max-width:760px){.deli-files{grid-template-columns:1fr}.deli-metrics{grid-template-columns:repeat(2,1fr)}}',
     '</style>',
     '<section class="content-card"><h2>Deli biometric attendance — import preview</h2>',
-    '<p class="deli-muted">Select the three Deli reports for the same reporting period. SheetJS reads the workbooks in your browser and STIKI checks biometric IDs against existing effective-dated mappings. Files are not uploaded.</p>',
-    '<div class="deli-warning"><strong>Preview only:</strong> this page does not create attendance events, daily attendance rows, payroll results, employee records, or biometric mappings.</div>',
+    '<p class="deli-muted">Select the three Deli reports for the same reporting period. SheetJS parses the workbooks in your browser. STIKI stores file fingerprints and source-row evidence with proposed events; a different authorized admin/developer account must review and approve before any attendance event is written.</p>',
+    '<div class="deli-warning"><strong>Two-stage protection:</strong> parsing and submitting a preview never writes attendance events. A different authorized admin/developer account must review and approve the immutable batch before the approving account can commit it.</div>',
     '<div class="deli-files">',
     '<div class="deli-file"><label for="deli-record">1. Employee Attendance Record</label><input id="deli-record" type="file" accept=".xls,.xlsx"></div>',
     '<div class="deli-file"><label for="deli-abnormal">2. Abnormal Report</label><input id="deli-abnormal" type="file" accept=".xls,.xlsx"></div>',
     '<div class="deli-file"><label for="deli-stat">3. Attendance Report</label><input id="deli-stat" type="file" accept=".xls,.xlsx"></div>',
     '</div><div class="deli-controls"><label>Biometric device ID<input id="deli-device" value="DELI-01" maxlength="100"></label>',
     '<button class="primary-button" id="deli-run" type="button">Parse and validate preview</button>',
+    '<button class="primary-button" id="deli-submit-review" type="button" disabled>Submit preview for review</button>',
     '<button class="secondary-button" id="deli-clear" type="button">Clear</button></div>',
     '<div class="deli-progress" id="deli-progress" hidden aria-live="polite"><div class="deli-progress-head"><strong id="deli-progress-title">Ready</strong><strong id="deli-progress-percent">0%</strong></div>',
     '<div class="deli-progress-track" role="progressbar" aria-label="Attendance preview progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="deli-progress-bar"><div class="deli-progress-fill" id="deli-progress-fill"></div></div>',
@@ -597,7 +598,8 @@ async function renderDeliAttendanceImportPage() {
     '<div class="deli-metric"><strong id="deli-issues">0</strong><span>Review items</span></div></div>',
     '<p id="deli-source-summary" class="deli-muted"></p><div class="deli-table-wrap"><table class="deli-table">',
     '<thead><tr><th>Biometric ID</th><th>Date</th><th>STIKI employee</th><th>Punch pairs</th><th>Raw punch cells</th><th>Abnormal note</th><th>Validation</th><th>Admin decision</th></tr></thead>',
-    '<tbody id="deli-body"></tbody></table></div><p class="deli-muted">Deli statistic totals are reconciliation references only; they are not STIKI payroll calculations.</p></section>'
+    '<tbody id="deli-body"></tbody></table></div><p class="deli-muted">Deli statistic totals are reconciliation references only; they are not STIKI payroll calculations.</p></section>',
+    '<section class="content-card" id="deli-review-queue"><div class="section-heading"><div><h2>Attendance import review queue</h2><p class="deli-muted">Review the stored preview and source evidence. Only the approving account can commit the batch.</p></div><button class="secondary-button" id="deli-refresh-queue" type="button">Refresh queue</button></div><div id="deli-review-message" class="deli-muted"></div><div class="deli-table-wrap"><table class="deli-table"><thead><tr><th>Batch</th><th>Period</th><th>Device</th><th>Events</th><th>Status</th><th>Submitted by</th><th>Approved by</th><th>Actions</th></tr></thead><tbody id="deli-review-body"></tbody></table></div><div id="deli-review-detail"></div></section>'
   ].join("");
   const $id = id => document.getElementById(id);
   const message = (text,type) => { $id("deli-message").textContent=text; $id("deli-message").className="auth-message"+(type?" "+type:""); $id("deli-message").hidden=false; };
@@ -718,6 +720,125 @@ async function renderDeliAttendanceImportPage() {
     if(ok)[...$id("deli-progress-steps").children].forEach((node,index)=>{node.className="deli-progress-step done";node.textContent="✓ "+(index+1)+". "+progressSteps[index];});
   }
   $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
+  let latestBatchDraft=null;
+  async function deliFileSha256(file) {
+    if(!window.crypto||!window.crypto.subtle)throw Error("Secure file fingerprinting is unavailable in this browser.");
+    const digest=await window.crypto.subtle.digest("SHA-256",await file.arrayBuffer());
+    return [...new Uint8Array(digest)].map(value=>value.toString(16).padStart(2,"0")).join("");
+  }
+  async function refreshDeliReviewQueue() {
+    const body=$id("deli-review-body"),note=$id("deli-review-message");
+    if(!body)return;
+    body.innerHTML="<tr><td colspan=\"8\">Loading review queue…</td></tr>";
+    try{
+      const result=await callPayrollApi("listDeliAttendanceImportBatches",{sessionToken:token,limit:100});
+      const batches=Array.isArray(result.batches)?result.batches:[];
+      note.textContent=batches.length+" import batch(es) found.";
+      body.innerHTML=batches.map(batch=>{
+        const actions=[
+          '<button class="secondary-button" type="button" data-deli-view="'+esc(batch.batchId)+'">View evidence</button>',
+          batch.status==="PENDING_REVIEW"?'<button class="secondary-button" type="button" data-deli-approve="'+esc(batch.batchId)+'">Approve</button>':"",
+          batch.status==="PENDING_REVIEW"?'<button class="secondary-button" type="button" data-deli-reject="'+esc(batch.batchId)+'">Reject</button>':"",
+          batch.status==="APPROVED"?'<button class="primary-button" type="button" data-deli-commit="'+esc(batch.batchId)+'">Commit</button>':""
+        ].filter(Boolean).join(" ");
+        return "<tr><td>"+esc(batch.batchId.slice(0,8))+"</td><td>"+esc(batch.periodStart+" to "+batch.periodEnd)+"</td><td>"+esc(batch.deviceId)+"</td><td>"+Number(batch.eventCount||0)+"</td><td>"+esc(batch.status)+"</td><td>"+esc(batch.submittedBy)+"</td><td>"+esc(batch.approvedBy||"—")+"</td><td>"+actions+"</td></tr>";
+      }).join("")||'<tr><td colspan="8">No Deli import batches have been submitted.</td></tr>';
+    }catch(error){note.textContent=error.message||"Could not load review queue.";body.innerHTML="";}
+  }
+  async function showDeliBatchEvidence(batchId) {
+    const target=$id("deli-review-detail");
+    target.textContent="Loading batch evidence…";
+    try{
+      const result=await callPayrollApi("getDeliAttendanceImportBatch",{sessionToken:token,batchId});
+      const batch=result.batch,events=Array.isArray(batch.events)?batch.events:[];
+      const files=Array.isArray(batch.sourceFiles)?batch.sourceFiles:[];
+      target.innerHTML='<h3>Batch evidence — '+esc(batch.batchId)+'</h3>'+
+        '<p class="deli-muted">Status: '+esc(batch.status)+' · Fingerprint: '+esc(batch.previewFingerprint)+'</p>'+
+        '<p class="deli-muted">Submitted by '+esc(batch.submittedBy)+' at '+esc(batch.submittedAt)+' · Approved by '+esc(batch.approvedBy||"Not yet approved")+'</p>'+
+        '<h4>Source files</h4><ul>'+files.map(file=>'<li>'+esc(file.name)+' · '+esc(file.size)+' bytes · SHA-256 '+esc(file.sha256)+'</li>').join("")+'</ul>'+
+        '<div class="deli-table-wrap"><table class="deli-table"><thead><tr><th>Employee</th><th>Work date</th><th>Event</th><th>Timestamp</th><th>Source row</th><th>Evidence</th><th>Result</th></tr></thead><tbody>'+
+        events.map(item=>'<tr><td>'+esc(item.employeeId)+' / '+esc(item.biometricUserId)+'</td><td>'+esc(item.workDate)+'</td><td>'+esc(item.eventType)+'</td><td>'+esc(item.eventAt)+'</td><td>'+esc(item.sourceFileName)+' · '+esc(item.sourceSheet)+' · '+esc(item.sourceRow)+'</td><td><details class="deli-raw"><summary>View raw evidence</summary><pre>'+esc(JSON.stringify(item.sourceEvidence,null,2))+'</pre></details></td><td>'+esc(item.status)+' '+esc(item.resultNote||"")+'</td></tr>').join("")+
+        '</tbody></table></div>';
+    }catch(error){target.textContent=error.message||"Could not load batch evidence.";}
+  }
+  async function submitDeliPreviewForReview() {
+    if(!latestBatchDraft)throw Error("Run the Deli preview again before submitting it for review.");
+    const {files,period,device,rows,recordSheetName}=latestBatchDraft;
+    const blockers=rows.filter(row=>{
+      if(!row.rawCells||!row.rawCells.length)return false;
+      const decision=latestBatchDraft.resolutions.get(latestBatchDraft.previewKeyFor(row));
+      return !row.mapped||!row.pairs.length||row.incomplete||row.unreadable||row.sourceRowMissing||
+        (row.issues.length&&(!decision||decision.classification!=="ACCEPTED_WITH_EVIDENCE"));
+    });
+    if(blockers.length){
+      throw Error(blockers.length+" punch row(s) still need a valid mapping, complete punches, or an ACCEPTED_WITH_EVIDENCE decision. Resolve them before submitting.");
+    }
+    const events=[];
+    const fileHash=await deliFileSha256(files[0]);
+    for(const row of rows){
+      if(!row.mapped||!row.pairs.length)continue;
+      const punches=[];
+      (row.rawCells||[]).forEach(cell=>(cell.times||[]).forEach(time=>punches.push({time:String(time),cell:cell})));
+      if(punches.length<2||punches.length%2)throw Error("Incomplete punch sequence for biometric ID "+row.id+" on "+row.date+".");
+      const schedule=row.schedule;
+      const toMinutes=value=>{const parts=String(value||"").split(":").map(Number);return parts.length>=2?parts[0]*60+parts[1]:NaN;};
+      const shiftStart=schedule&&schedule.shift?toMinutes(schedule.shift.startTime):NaN;
+      const shiftEnd=schedule&&schedule.shift?toMinutes(schedule.shift.endTime):NaN;
+      const overnight=Number.isFinite(shiftStart)&&Number.isFinite(shiftEnd)&&shiftEnd<shiftStart;
+      let crossedMidnight=false,previousMinutes=null;
+      punches.forEach((punch,index)=>{
+        const parts=punch.time.split(":");
+        const hour=Number(parts[0]),minute=Number(parts[1]),second=Number(parts[2]||0);
+        if(!Number.isInteger(hour)||hour<0||hour>23||!Number.isInteger(minute)||minute<0||minute>59||!Number.isInteger(second)||second<0||second>59){
+          throw Error("Invalid parsed punch time for "+row.id+" on "+row.date+".");
+        }
+        const currentMinutes=hour*60+minute;
+        if(overnight&&previousMinutes!==null&&currentMinutes<previousMinutes)crossedMidnight=true;
+        previousMinutes=currentMinutes;
+        let eventDate=row.date;
+        if(crossedMidnight){
+          const next=new Date(row.date+"T00:00:00Z");next.setUTCDate(next.getUTCDate()+1);eventDate=next.toISOString().slice(0,10);
+        }
+        const eventType=index===0?"TIME_IN":index===punches.length-1?"TIME_OUT":index%2===1?"BREAK_START":"BREAK_END";
+        const decision=latestBatchDraft.resolutions.get(latestBatchDraft.previewKeyFor(row));
+        events.push({
+          employeeId:row.mapped.employeeId,
+          biometricUserId:row.id,
+          workDate:row.date,
+          eventType:eventType,
+          eventAt:eventDate+"T"+String(hour).padStart(2,"0")+":"+String(minute).padStart(2,"0")+":"+String(second).padStart(2,"0")+"+08:00",
+          sourceFileName:files[0].name,
+          sourceFileSha256:fileHash,
+          sourceSheet:recordSheetName,
+          sourceRow:punch.cell.sheetRow,
+          sourceEvidence:{
+            rawCell:punch.cell.raw,
+            rawLines:punch.cell.lines,
+            parsedTimes:punch.cell.times,
+            punchIndex:index+1,
+            employeeName:row.name||"",
+            abnormalRows:row.ab||[],
+            previewIssues:row.issues||[],
+            exceptionDecision:decision?{classification:decision.classification,reason:decision.reason||""}:null
+          }
+        });
+      });
+    }
+    if(!events.length)throw Error("No valid mapped punch events are available to submit.");
+    if(events.length>500)throw Error("This preview contains "+events.length+" events. Split the source reporting period into smaller batches of 500 events or fewer.");
+    const sourceFiles=[];
+    for(const file of files)sourceFiles.push({name:file.name,size:file.size,sha256:await deliFileSha256(file)});
+    const result=await callPayrollApi("createDeliAttendanceImportBatch",{
+      sessionToken:token,deviceId:device,periodStart:period.start,periodEnd:period.end,
+      sourceFiles:sourceFiles,events:events,blockingIssues:[]
+    });
+    latestBatchDraft=null;
+    $id("deli-submit-review").disabled=true;
+    message("Preview submitted for independent review. Batch "+result.batchId+". No attendance events have been written.","success");
+    await refreshDeliReviewQueue();
+  }
+  $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");latestBatchDraft=null;$id("deli-submit-review").disabled=true;$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
+  ["deli-record","deli-abnormal","deli-stat","deli-device"].forEach(id=>$id(id).addEventListener("change",()=>{latestBatchDraft=null;$id("deli-submit-review").disabled=true;message("Source files or device changed. Run the preview again before submitting.","error");}));
   let XLSXLib = null;
   const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
   function periodOf(wb) {
@@ -967,8 +1088,47 @@ async function renderDeliAttendanceImportPage() {
     XLSXLib=window.XLSX;
     return XLSXLib;
   }
+  $id("deli-submit-review").addEventListener("click",async()=>{
+    const button=$id("deli-submit-review");button.disabled=true;button.textContent="Submitting…";
+    try{await submitDeliPreviewForReview();}
+    catch(error){message(error.message||"Could not submit Deli preview.","error");button.disabled=false;}
+    finally{button.textContent="Submit preview for review";}
+  });
+  $id("deli-refresh-queue").addEventListener("click",refreshDeliReviewQueue);
+  $id("deli-review-body").addEventListener("click",async event=>{
+    const button=event.target.closest("[data-deli-view],[data-deli-approve],[data-deli-reject],[data-deli-commit]");
+    if(!button)return;
+    const batchId=button.getAttribute("data-deli-view")||button.getAttribute("data-deli-approve")||
+      button.getAttribute("data-deli-reject")||button.getAttribute("data-deli-commit");
+    button.disabled=true;
+    try{
+      if(button.hasAttribute("data-deli-view")){
+        await showDeliBatchEvidence(batchId);
+      }else if(button.hasAttribute("data-deli-approve")){
+        if(!window.confirm("Approve this exact Deli preview? A different account from the uploader is required. Attendance events will not be written yet."))return;
+        await callPayrollApi("approveDeliAttendanceImportBatch",{sessionToken:token,batchId:batchId});
+        await showDeliBatchEvidence(batchId);
+        await refreshDeliReviewQueue();
+      }else if(button.hasAttribute("data-deli-reject")){
+        const reason=window.prompt("Enter the reason for rejecting this import batch:");
+        if(!reason||!reason.trim())return;
+        await callPayrollApi("rejectDeliAttendanceImportBatch",{sessionToken:token,batchId:batchId,reason:reason.trim()});
+        await showDeliBatchEvidence(batchId);
+        await refreshDeliReviewQueue();
+      }else if(button.hasAttribute("data-deli-commit")){
+        if(!window.confirm("Commit the approved Deli attendance events into Attendance_Events? The approving account must be signed in."))return;
+        const result=await callPayrollApi("commitDeliAttendanceImportBatch",{sessionToken:token,batchId:batchId});
+        await showDeliBatchEvidence(batchId);
+        await refreshDeliReviewQueue();
+        message("Batch committed: "+result.committedEvents+" event(s), "+result.duplicateCount+" duplicate(s) skipped.","success");
+      }
+    }catch(error){
+      $id("deli-review-message").textContent=error.message||"The requested review action failed.";
+    }finally{button.disabled=false;}
+  });
+  refreshDeliReviewQueue();
   $id("deli-run").addEventListener("click",async()=>{
-    const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";
+    const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";latestBatchDraft=null;$id("deli-submit-review").disabled=true;$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";
     progressStartedAt=Date.now();if(progressTimer)clearInterval(progressTimer);progressTimer=setInterval(()=>{const elapsed=Math.max(0,Math.floor((Date.now()-progressStartedAt)/1000));$id("deli-progress-elapsed").textContent="Elapsed "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0");},1000);
     updateProgress(3,"Checking selected files","Validating the three report files and device ID",0);
     await yieldToBrowser();
@@ -1227,7 +1387,7 @@ async function renderDeliAttendanceImportPage() {
             }
           }
         }
-        return {...r,mapped,ab,timeCard,shiftCell,stat,stiki,stikiOccurrences,stikiSequenceIssues,stikiBiometricComparison,stikiTimeCardComparison,biometricTimeCardComparison,abnormalTimeCardComparisons,scheduleContextComparison,holidayContext,issues};
+        return {...r,mapped,ab,timeCard,shiftCell,stat,stiki,schedule,stikiOccurrences,stikiSequenceIssues,stikiBiometricComparison,stikiTimeCardComparison,biometricTimeCardComparison,abnormalTimeCardComparisons,scheduleContextComparison,holidayContext,issues};
       });
       updateProgress(90,"Preparing validation preview","Calculating summary counts and rendering employee-day results",4);
       const dayCount=new Set(rows.map(r=>r.id+"|"+r.date)).size,pairCount=rows.reduce((n,r)=>n+r.pairs.length,0);
@@ -1358,7 +1518,11 @@ async function renderDeliAttendanceImportPage() {
       $id("deli-id-summary-note").textContent=idSummary.length+" unique biometric IDs found across "+rows.length+
         " employee-day rows. The mapping candidate column checks biometric IDs across all configured devices and dates; it does not override device or effective-date validation.";
       $id("deli-id-summary").hidden=false;
-      $id("deli-results").hidden=false;finishProgress(true,"All preview checks completed. No attendance or payroll data was written.");message("Preview completed. No attendance or payroll data was written.","success");
+      if(rows.length>1500)throw Error("This preview contains "+rows.length+" employee-day rows, but only 1,500 can be reviewed in one screen. Split the reporting period before submitting.");
+      const recordSheetName=books[0].SheetNames.find(name=>/employee attendance record/i.test(name));
+      latestBatchDraft={files:fs,period:period,device:device,rows:rows,resolutions:existingResolutions,previewKeyFor:row=>previewKeyByRow.get(row),recordSheetName:recordSheetName};
+      $id("deli-submit-review").disabled=false;
+      $id("deli-results").hidden=false;finishProgress(true,"Preview ready for independent review. No attendance or payroll data was written.");message("Preview completed. Review flagged rows and record any required decisions, then submit for independent approval.","success");
       console.info("STIKI Deli preview", {period,records:records.length,abnormal:abnormal.length,statistics:stats.length,timeCards:timeCards.length,shiftSettingEmployees:shiftSettings.length,mappings:mappings.length,issueCount});
     }catch(e){console.error(e);finishProgress(false,e.message||"Preview failed. Correct the issue and retry.");message(e.message||"Deli preview failed.","error");}
     finally{btn.disabled=false;btn.textContent="Parse and validate preview";}
