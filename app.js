@@ -106,6 +106,7 @@ const menuItems = [
   { id: "employees", label: "Employees", icon: "♙", group: "PEOPLE", roles: ["DEVELOPER", "ADMIN"] },
   { id: "attendance", label: "Attendance", icon: "◷", group: "PEOPLE", roles: ["DEVELOPER", "ADMIN", "EMPLOYEE"] },
   { id: "shifts", label: "Shifts & scheduling", icon: "▤", group: "PEOPLE", roles: ["DEVELOPER", "ADMIN", "EMPLOYEE"] },
+  { id: "biometric-mapping", label: "Biometric Device Mapping", icon: "▣", group: "PEOPLE", roles: ["DEVELOPER", "ADMIN"] },
   { id: "payroll", label: "Payroll", icon: "₱", group: "PAY & REPORTS", roles: ["DEVELOPER", "ADMIN"] },
   { id: "payslips", label: "My payslips", icon: "▧", group: "PAY & REPORTS", roles: ["EMPLOYEE"] },
   { id: "reports", label: "Reports & analytics", icon: "▥", group: "PAY & REPORTS", roles: ["DEVELOPER", "ADMIN"] },
@@ -120,6 +121,7 @@ const pageCopy = {
   employees: ["Employees", "Manage employee records and team information."],
   attendance: ["Attendance", "Review attendance records and working hours."],
   shifts: ["Shifts & scheduling", "View schedules and organize shift coverage."],
+  "biometric-mapping": ["Biometric Device Mapping", "Link Deli biometric IDs to STIKI employee records."],
   payroll: ["Payroll", "Manage payroll periods and pay processing."],
   payslips: ["My payslips", "View your personal pay statements."],
   reports: ["Reports & analytics", "Explore workforce and payroll summaries."],
@@ -936,6 +938,171 @@ function addDays(date,count){const d=new Date(date);d.setDate(d.getDate()+count)
 function formatDate(date){return date.getFullYear()+"-"+String(date.getMonth()+1).padStart(2,"0")+"-"+String(date.getDate()).padStart(2,"0");}
 function formatDateLabel(value){return new Date(value+"T12:00:00").toLocaleDateString("en-PH",{month:"short",day:"numeric",year:"numeric"});}
 
+async function renderBiometricMappingPage() {
+  const session = readSession();
+  const container = $("page-content");
+  container.innerHTML =
+    '<section class="content-card"><div class="section-heading"><div><h2>Register biometric ID</h2><p>Connect a device User ID to an existing STIKI employee. Historical assignments are retained.</p></div></div>' +
+    '<form id="biometric-mapping-form" class="account-create-form">' +
+    '<div class="detail-grid">' +
+    '<div><label for="biometric-device-id">Device ID / name *</label><input id="biometric-device-id" maxlength="100" required placeholder="e.g. DELI-MAIN"></div>' +
+    '<div><label for="biometric-user-id">Biometric User ID *</label><input id="biometric-user-id" maxlength="100" required placeholder="ID shown in Deli report"></div>' +
+    '<div><label for="biometric-employee-id">STIKI employee *</label><select id="biometric-employee-id" required><option value="">Loading employees…</option></select></div>' +
+    '<div><label for="biometric-effective-from">Effective from *</label><input id="biometric-effective-from" type="date" required></div>' +
+    '<div><label for="biometric-effective-to">Effective to</label><input id="biometric-effective-to" type="date"><small class="form-help">Leave blank for an ongoing assignment.</small></div>' +
+    '</div><p class="form-help">If the same device ID is reassigned, STIKI closes the previous active assignment the day before this start date.</p>' +
+    '<div class="employee-form-actions"><button class="primary-button" id="save-biometric-mapping" type="submit">Save mapping</button></div>' +
+    '<p id="biometric-mapping-message" class="auth-message" role="status" hidden></p></form></section>' +
+    '<section class="content-card"><div class="section-heading"><div><h2>Biometric mappings</h2><p>Current and historical employee assignments.</p></div><button class="secondary-button" id="refresh-biometric-mappings" type="button">Refresh</button></div>' +
+    '<div id="biometric-mappings-list">Loading mappings…</div></section>';
+
+  const employeeSelect = $("biometric-employee-id");
+  const message = $("biometric-mapping-message");
+  async function loadEmployees() {
+    const result = await callPayrollApi({
+      action: "listBiometricMappingEmployees",
+      sessionToken: session.token
+    });
+    const employees = Array.isArray(result.employees) ? result.employees : [];
+    employeeSelect.innerHTML = '<option value="">Select an employee</option>' +
+      employees.map(employee =>
+        '<option value="' + escapeHtml(employee.employeeId) + '">' +
+        escapeHtml(employee.employeeId + " · " + employee.fullName + " (" + employee.status + ")") +
+        '</option>'
+      ).join("");
+  }
+
+  async function loadMappings() {
+    const list = $("biometric-mappings-list");
+    list.textContent = "Loading mappings…";
+    try {
+      const result = await callPayrollApi({
+        action: "listBiometricMappings",
+        sessionToken: session.token
+      });
+      const mappings = Array.isArray(result.mappings) ? result.mappings : [];
+      if (!mappings.length) {
+        list.innerHTML = '<p class="form-help">No biometric mappings have been registered.</p>';
+        return;
+      }
+      list.innerHTML = '<div class="account-list">' + mappings.map(mapping => {
+        const active = mapping.status === "ACTIVE";
+        const label = mapping.employeeName
+          ? mapping.employeeId + " · " + mapping.employeeName
+          : mapping.employeeId;
+        return '<article class="account-row"><div class="account-main"><strong>' +
+          escapeHtml(mapping.deviceId + " · Biometric ID " + mapping.biometricUserId) +
+          '</strong><span>' + escapeHtml(label) + ' · ' + escapeHtml(mapping.status) +
+          '</span><small>Effective: ' + escapeHtml(mapping.effectiveFrom || "—") +
+          ' to ' + escapeHtml(mapping.effectiveTo || "Ongoing") +
+          (mapping.employeeStatus ? ' · Employee: ' + escapeHtml(mapping.employeeStatus) : '') +
+          '</small></div>' +
+          (active ? '<div class="account-actions"><button class="secondary-button" type="button" data-biometric-deactivate="' +
+            escapeHtml(mapping.mappingId) + '">Deactivate</button></div>' : '') +
+          '</article>';
+      }).join("") + '</div>';
+    } catch (error) {
+      list.innerHTML = '<p class="auth-message error">' + escapeHtml(error.message || "Could not load biometric mappings.") + '</p>';
+    }
+  }
+
+  $("biometric-mapping-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const button = $("save-biometric-mapping");
+    button.disabled = true;
+    button.textContent = "Saving…";
+    message.hidden = true;
+    try {
+      await callPayrollApi({
+        action: "saveBiometricMapping",
+        sessionToken: session.token,
+        deviceId: $("biometric-device-id").value.trim(),
+        biometricUserId: $("biometric-user-id").value.trim(),
+        employeeId: employeeSelect.value,
+        effectiveFrom: $("biometric-effective-from").value,
+        effectiveTo: $("biometric-effective-to").value
+      });
+      message.textContent = "Biometric mapping saved. The change was recorded in Audit logs.";
+      message.className = "auth-message success";
+      message.hidden = false;
+      $("biometric-mapping-form").reset();
+      await loadMappings();
+    } catch (error) {
+      message.textContent = error.message || "Could not save biometric mapping.";
+      message.className = "auth-message error";
+      message.hidden = false;
+    } finally {
+      button.disabled = false;
+      button.textContent = "Save mapping";
+    }
+  });
+
+  $("refresh-biometric-mappings").addEventListener("click", loadMappings);
+  $("biometric-mappings-list").addEventListener("click", async event => {
+    const button = event.target.closest("[data-biometric-deactivate]");
+    if (!button) return;
+    const mappingId = button.dataset.biometricDeactivate;
+    if (!mappingId) return;
+    if (!confirm("Deactivate this biometric mapping? This will preserve its history and stop it from being used for future matching.")) return;
+    button.disabled = true;
+    try {
+      await callPayrollApi({
+        action: "deactivateBiometricMapping",
+        sessionToken: session.token,
+        mappingId: mappingId
+      });
+      await loadMappings();
+    } catch (error) {
+      alert(error.message || "Could not deactivate the biometric mapping.");
+      button.disabled = false;
+    }
+  });
+  await loadEmployees();
+  await loadMappings();
+}
+
+async function renderAuditPage() {
+  const session = readSession();
+  const container = $("page-content");
+  container.innerHTML =
+    '<section class="content-card"><div class="section-heading"><div><h2>Audit history</h2><p>Recorded administrative and biometric mapping changes.</p></div>' +
+    '<button class="secondary-button" id="refresh-audit-logs" type="button">Refresh</button></div>' +
+    '<div id="audit-logs-list">Loading audit history…</div></section>';
+
+  async function loadLogs() {
+    const list = $("audit-logs-list");
+    list.textContent = "Loading audit history…";
+    try {
+      const result = await callPayrollApi({
+        action: "listAuditLogs",
+        sessionToken: session.token,
+        limit: 300
+      });
+      const logs = Array.isArray(result.logs) ? result.logs : [];
+      if (!logs.length) {
+        list.innerHTML = '<p class="form-help">No audit records are available.</p>';
+        return;
+      }
+      list.innerHTML = '<div class="account-list">' + logs.map(log => {
+        let details = log.details || "";
+        try { details = JSON.stringify(JSON.parse(details), null, 2); } catch (_) {}
+        return '<article class="account-row"><div class="account-main"><strong>' +
+          escapeHtml(log.action) + ' · ' + escapeHtml(log.entityType) +
+          '</strong><span>' + escapeHtml(log.timestamp) + ' · ' +
+          escapeHtml(log.actorUserId) + ' (' + escapeHtml(log.actorRole) + ')' +
+          '</span><small>Record: ' + escapeHtml(log.entityId) + '</small>' +
+          '<details><summary>View details</summary><pre class="audit-details">' +
+          escapeHtml(details) + '</pre></details></div></article>';
+      }).join("") + '</div>' +
+      (result.truncated ? '<p class="form-help">Showing the latest ' + logs.length + ' of ' + result.total + ' records.</p>' : '');
+    } catch (error) {
+      list.innerHTML = '<p class="auth-message error">' + escapeHtml(error.message || "Could not load audit history.") + '</p>';
+    }
+  }
+  $("refresh-audit-logs").addEventListener("click", loadLogs);
+  await loadLogs();
+}
+
 function renderPage(page) {
   const allowed = menuItems.find(item => item.id === page && item.roles.includes(roleOf(activeUser)));
   if (!allowed) page = "overview";
@@ -971,6 +1138,14 @@ function renderPage(page) {
     });
   } else if (page === "shifts") {
     renderShiftsPage().catch(error => { $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open scheduling.") + '</p></section>'; });
+  } else if (page === "biometric-mapping") {
+    renderBiometricMappingPage().catch(error => {
+      $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open Biometric Device Mapping.") + '</p></section>';
+    });
+  } else if (page === "audit") {
+    renderAuditPage().catch(error => {
+      $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open Audit logs.") + '</p></section>';
+    });
   } else if (page === "accounts") {
     renderAccountsPage().catch(error => {
       $("page-content").innerHTML = '<section class="content-card"><p class="auth-message error">' + escapeHtml(error.message || "Unable to open User Accounts.") + '</p></section>';
