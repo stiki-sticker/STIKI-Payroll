@@ -747,7 +747,8 @@ async function renderDeliAttendanceImportPage() {
     message("Preview submitted for independent review. Batch "+result.batchId+". No attendance events have been written.","success");
     await refreshDeliReviewQueue();
   }
-  $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
+  $id("deli-clear").addEventListener("click",()=>{["deli-record","deli-abnormal","deli-stat"].forEach(id=>$id(id).value="");latestBatchDraft=null;$id("deli-submit-review").disabled=true;$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";$id("deli-message").hidden=true;$id("deli-progress").hidden=true;if(progressTimer){clearInterval(progressTimer);progressTimer=null;}});
+  ["deli-record","deli-abnormal","deli-stat","deli-device"].forEach(id=>$id(id).addEventListener("change",()=>{latestBatchDraft=null;$id("deli-submit-review").disabled=true;message("Source files or device changed. Run the preview again before submitting.","error");}));
   let XLSXLib = null;
   const text = v => v===null||v===undefined?"":String(v).replace(/\r/g,"\n").trim();
   function periodOf(wb) {
@@ -912,7 +913,7 @@ async function renderDeliAttendanceImportPage() {
   });
   refreshDeliReviewQueue();
   $id("deli-run").addEventListener("click",async()=>{
-    const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";
+    const btn=$id("deli-run");btn.disabled=true;btn.textContent="Parsing…";latestBatchDraft=null;$id("deli-submit-review").disabled=true;$id("deli-results").hidden=true;$id("deli-id-summary").hidden=true;$id("deli-id-summary-body").innerHTML="";
     progressStartedAt=Date.now();if(progressTimer)clearInterval(progressTimer);progressTimer=setInterval(()=>{const elapsed=Math.max(0,Math.floor((Date.now()-progressStartedAt)/1000));$id("deli-progress-elapsed").textContent="Elapsed "+Math.floor(elapsed/60)+":"+String(elapsed%60).padStart(2,"0");},1000);
     updateProgress(3,"Checking selected files","Validating the three report files and device ID",0);
     await yieldToBrowser();
