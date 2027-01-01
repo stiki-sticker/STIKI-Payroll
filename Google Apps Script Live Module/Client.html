@@ -584,14 +584,15 @@ async function renderDeliAttendanceImportPage() {
     '@media(max-width:760px){.deli-files{grid-template-columns:1fr}.deli-metrics{grid-template-columns:repeat(2,1fr)}}',
     '</style>',
     '<section class="content-card"><h2>Deli biometric attendance — import preview</h2>',
-    '<p class="deli-muted">Select the three Deli reports for the same reporting period. SheetJS reads the workbooks in your browser and STIKI checks biometric IDs against existing effective-dated mappings. Files are not uploaded.</p>',
-    '<div class="deli-warning"><strong>Preview only:</strong> this page does not create attendance events, daily attendance rows, payroll results, employee records, or biometric mappings.</div>',
+    '<p class="deli-muted">Select the three Deli reports for the same reporting period. SheetJS parses the workbooks in your browser. STIKI stores file fingerprints and source-row evidence with the proposed events; an independent admin/developer must review and approve before any attendance event is written.</p>',
+    '<div class="deli-warning"><strong>Two-stage protection:</strong> parsing and submitting a preview never writes attendance events. A different authorized admin/developer account must review and approve the immutable batch before the approving account can commit it.</div>',
     '<div class="deli-files">',
     '<div class="deli-file"><label for="deli-record">1. Employee Attendance Record</label><input id="deli-record" type="file" accept=".xls,.xlsx"></div>',
     '<div class="deli-file"><label for="deli-abnormal">2. Abnormal Report</label><input id="deli-abnormal" type="file" accept=".xls,.xlsx"></div>',
     '<div class="deli-file"><label for="deli-stat">3. Attendance Report</label><input id="deli-stat" type="file" accept=".xls,.xlsx"></div>',
     '</div><div class="deli-controls"><label>Biometric device ID<input id="deli-device" value="DELI-01" maxlength="100"></label>',
     '<button class="primary-button" id="deli-run" type="button">Parse and validate preview</button>',
+    '<button class="primary-button" id="deli-submit-review" type="button" disabled>Submit preview for review</button>',
     '<button class="secondary-button" id="deli-clear" type="button">Clear</button></div>',
     '<div class="deli-progress" id="deli-progress" hidden aria-live="polite"><div class="deli-progress-head"><strong id="deli-progress-title">Ready</strong><strong id="deli-progress-percent">0%</strong></div>',
     '<div class="deli-progress-track" role="progressbar" aria-label="Attendance preview progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="deli-progress-bar"><div class="deli-progress-fill" id="deli-progress-fill"></div></div>',
@@ -608,7 +609,8 @@ async function renderDeliAttendanceImportPage() {
     '<div class="deli-metric"><strong id="deli-issues">0</strong><span>Review items</span></div></div>',
     '<p id="deli-source-summary" class="deli-muted"></p><div class="deli-table-wrap"><table class="deli-table">',
     '<thead><tr><th>Biometric ID</th><th>Date</th><th>STIKI employee</th><th>Punch pairs</th><th>Raw punch cells</th><th>Abnormal note</th><th>Validation</th><th>Admin decision</th></tr></thead>',
-    '<tbody id="deli-body"></tbody></table></div><p class="deli-muted">Deli statistic totals are reconciliation references only; they are not STIKI payroll calculations.</p></section>'
+    '<tbody id="deli-body"></tbody></table></div><p class="deli-muted">Deli statistic totals are reconciliation references only; they are not STIKI payroll calculations.</p></section>',
+    '<section class="content-card" id="deli-review-queue"><div class="section-heading"><div><h2>Attendance import review queue</h2><p class="deli-muted">Review the stored preview and source evidence. Only the approving account can commit the batch.</p></div><button class="secondary-button" id="deli-refresh-queue" type="button">Refresh queue</button></div><div id="deli-review-message" class="deli-muted"></div><div class="deli-table-wrap"><table class="deli-table"><thead><tr><th>Batch</th><th>Period</th><th>Device</th><th>Events</th><th>Status</th><th>Submitted by</th><th>Approved by</th><th>Actions</th></tr></thead><tbody id="deli-review-body"></tbody></table></div><div id="deli-review-detail"></div></section>'
   ].join("");
   const $id = id => document.getElementById(id);
   const message = (text,type) => { $id("deli-message").textContent=text; $id("deli-message").className="auth-message"+(type?" "+type:""); $id("deli-message").hidden=false; };
