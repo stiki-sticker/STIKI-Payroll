@@ -26,6 +26,7 @@ The uploader cannot approve their own batch. The approving account must also per
 - Config.gs — declares the new import-ledger sheets and attendance provenance columns.
 - AttendanceApi.gs — exposes import provenance metadata in attendance event history.
 - Client.html — connects the existing Deli preview to batch submission, independent review, approval, rejection, evidence inspection, and commit.
+- cloudflare-worker/worker.js — exposes the six Deli actions through the Cloudflare API gateway and allows larger Deli evidence payloads (up to 5 MiB); other actions retain the 64 KiB request limit.
 
 ## New sheets and columns
 
@@ -72,6 +73,8 @@ Duplicates are skipped and recorded as DUPLICATE in the batch-row ledger. They a
 ## Source evidence limitation
 
 The browser calculates SHA-256 fingerprints for the three local files. The server stores those fingerprints, file names/sizes, source sheet/row references, and raw punch-cell values used to create each event.
+
+The Apps Script HTML interface calls `google.script.run` directly; it does not route through GitHub Pages or the Cloudflare Worker. The Worker change keeps the separate PWA/API gateway action allowlist in sync for clients that use that gateway. A test of the Apps Script HTML interface therefore validates the Apps Script API path; a separate Worker test is only needed for gateway-based clients.
 
 The original workbook binaries are not uploaded or archived by this implementation. Therefore the server cannot independently recompute a file hash from a stored original workbook. If long-term custody of the original files is required, a controlled Drive evidence-upload step should be added before production rollout.
 
