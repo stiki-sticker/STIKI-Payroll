@@ -733,6 +733,8 @@ async function renderDeliAttendanceImportPage() {
             parsedTimes:punch.cell.times,
             punchIndex:index+1,
             employeeName:row.name||"",
+            abnormalRows:row.ab||[],
+            previewIssues:row.issues||[],
             exceptionDecision:decision?{classification:decision.classification,reason:decision.reason||""}:null
           }
         });
