@@ -241,7 +241,15 @@ function attendanceEventPublic_(row, map) {
     eventType: String(row[map.Event_Type] || ""),
     eventAt: at,
     workDate: attendanceWorkDate_(row[map.Work_Date]),
-    source: String(row[map.Source] || "")
+    source: String(row[map.Source] || ""),
+    deviceId: map.Device_ID !== undefined ? String(row[map.Device_ID] || "") : "",
+    actorUserId: map.Actor_User_ID !== undefined ? String(row[map.Actor_User_ID] || "") : "",
+    notes: map.Notes !== undefined ? String(row[map.Notes] || "") : "",
+    importBatchId: map.Import_Batch_ID !== undefined ? String(row[map.Import_Batch_ID] || "") : "",
+    sourceFileName: map.Source_File_Name !== undefined ? String(row[map.Source_File_Name] || "") : "",
+    sourceFileSha256: map.Source_File_SHA256 !== undefined ? String(row[map.Source_File_SHA256] || "") : "",
+    sourceSheet: map.Source_Sheet !== undefined ? String(row[map.Source_Sheet] || "") : "",
+    sourceRow: map.Source_Row !== undefined ? Number(row[map.Source_Row] || 0) : 0
   };
 }
 
