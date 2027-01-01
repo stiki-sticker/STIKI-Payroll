@@ -263,8 +263,11 @@ function runArchiveCategory_(category, actorUserId) {
     };
   } catch (error) {
     try {
-      writeArchiveRunLog_(runId, category, startedAt, new Date(), "FAILED",
-        copied, 0, archiveId, String(error.message || error));
+      const failureStatus = removed > 0 ? "PARTIAL_FAILURE" : "FAILED";
+      const failureDetails = String(error.message || error) +
+        (removed > 0 ? " Source deletion stopped after " + removed + " row(s); archived copies remain verified." : "");
+      writeArchiveRunLog_(runId, category, startedAt, new Date(), failureStatus,
+        copied, removed, archiveId, failureDetails);
     } catch (logError) {
       console.error("Could not write archive failure log: " + logError);
     }
