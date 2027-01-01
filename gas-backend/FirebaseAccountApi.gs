@@ -131,11 +131,35 @@ function createFirebaseLinkedUserAccount_(actor, data) {
     }
   } catch (error) {
     if (!accountWritten) {
-      const rollbackSucceeded = deleteFirebaseIdentity_(firebaseIdentity.idToken);
-      if (!rollbackSucceeded) {
+      // appendRow can commit remotely even if Apps Script reports a transport
+      // failure. Inspect the Users row before deleting the Firebase identity.
+      let committedIdentityFound = false;
+      try {
+        const latestAccount = getUserByEmployeeId_(employeeId);
+        if (latestAccount) {
+          const latestMap = getHeaderMap_(usersSheet);
+          const latestRow = usersSheet.getRange(
+            latestAccount.rowNumber, 1, 1, usersSheet.getLastColumn()
+          ).getValues()[0];
+          committedIdentityFound =
+            String(latestRow[latestMap.Firebase_UID] || "").trim() === firebaseIdentity.uid;
+        }
+      } catch (recoveryLookupError) {
+        console.error("Could not verify Firebase provisioning after an uncertain Users-sheet write: " + recoveryLookupError.message);
+      }
+
+      if (!committedIdentityFound) {
+        const rollbackSucceeded = deleteFirebaseIdentity_(firebaseIdentity.idToken);
+        if (!rollbackSucceeded) {
+          console.error(
+            "MANUAL RECOVERY REQUIRED: Firebase identity " + firebaseIdentity.uid +
+            " could not be deleted after STIKI account creation failed for employee " + employeeId + "."
+          );
+        }
+      } else {
         console.error(
-          "MANUAL RECOVERY REQUIRED: Firebase identity " + firebaseIdentity.uid +
-          " could not be deleted after STIKI account creation failed for employee " + employeeId + "."
+          "STIKI Users row was committed despite a provisioning error; retained Firebase identity " +
+          firebaseIdentity.uid + " for employee " + employeeId + " to avoid breaking the linked account."
         );
       }
     }
