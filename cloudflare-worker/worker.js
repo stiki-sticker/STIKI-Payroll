@@ -32,7 +32,6 @@ const API_ACTIONS = [
   "developerBootstrap",
   "validateSession",
   "logout",
-  "listAuditLogs",
   "listUserAccounts",
   "createUserAccount",
   "resetUserPassword",
@@ -43,26 +42,6 @@ const API_ACTIONS = [
   "createEmployee",
   "getEmployeeForEdit",
   "updateEmployee",
-  "previewEmployeeRoster",
-  "commitEmployeeRoster",
-  "listBiometricMappings",
-  "listBiometricMappingEmployees",
-  "saveBiometricMapping",
-  "deactivateBiometricMapping",
-  "listAttendanceImportExceptions",
-  "resolveAttendanceImportException",
-  "createDeliAttendanceImportBatch",
-  "listDeliAttendanceImportBatches",
-  "getDeliAttendanceImportBatch",
-  "approveDeliAttendanceImportBatch",
-  "rejectDeliAttendanceImportBatch",
-  "commitDeliAttendanceImportBatch",
-  "getBusinessOperatingSchedule",
-  "saveBusinessOperatingSchedule",
-  "listHolidays",
-  "saveHoliday",
-  "deactivateHoliday",
-  "seedPhilippineHolidayCalendar",
   "recordAttendanceEvent",
   "getAttendanceStatus",
   "listAttendanceEvents",
@@ -75,8 +54,14 @@ const API_ACTIONS = [
   "bulkSaveWorkSchedule",
   "getArchiveStatus",
   "runArchiveNow",
-  "authorizeFirebaseIdentityVerification"
-];
+  "authorizeFirebaseIdentityVerification",
+  "createDeliAttendanceImportBatch",
+  "listDeliAttendanceImportBatches",
+  "getDeliAttendanceImportBatch",
+  "approveDeliAttendanceImportBatch",
+  "rejectDeliAttendanceImportBatch",
+  "commitDeliAttendanceImportBatch"
+];;
 
 function jsonResponse(data, status, headers) {
   return Response.json(data, {
