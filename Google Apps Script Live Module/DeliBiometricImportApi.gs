@@ -35,6 +35,7 @@ const DELI_IMPORT_EVENT_EXTRA_HEADERS_ = [
 const DELI_IMPORT_MAX_EVENTS_ = 500;
 const DELI_IMPORT_MAX_SOURCE_FILES_ = 3;
 const DELI_IMPORT_MAX_EVIDENCE_CHARS_ = 8000;
+const DELI_IMPORT_EXPECTED_DATABASE_SPREADSHEET_ID_ = "1GdNZiY_Zvms46CDBejUFyhEkEKJD_oYsCZGZzlxWrc4";
 
 function handleDeliBiometricImportApiAction_(action, body) {
   const authenticated = requireAuthenticatedUser_(body.sessionToken);
@@ -108,7 +109,18 @@ function deliImportSchemaCheck_(sheet, name, requiredHeaders) {
  * Explicit, idempotent schema migration. No rows are rewritten or deleted.
  */
 function ensureDeliBiometricImportSchema() {
-  const ss = getDatabase_();
+  // This is the production migration utility. Refuse to write if the live
+  // project is configured against any spreadsheet other than the approved
+  // production database ID.
+  const configuredId = PropertiesService.getScriptProperties()
+    .getProperty("DATABASE_SPREADSHEET_ID");
+  if (configuredId !== DELI_IMPORT_EXPECTED_DATABASE_SPREADSHEET_ID_) {
+    throw new Error("Deli schema migration blocked: DATABASE_SPREADSHEET_ID does not match the approved production spreadsheet. No changes were made.");
+  }
+  const ss = SpreadsheetApp.openById(DELI_IMPORT_EXPECTED_DATABASE_SPREADSHEET_ID_);
+  if (ss.getId() !== DELI_IMPORT_EXPECTED_DATABASE_SPREADSHEET_ID_) {
+    throw new Error("Deli schema migration blocked: opened spreadsheet ID did not match the approved production database. No changes were made.");
+  }
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   try {
