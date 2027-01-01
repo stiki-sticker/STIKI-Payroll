@@ -719,21 +719,39 @@ function commitDeliAttendanceImportBatch_(actor, body) {
       sourceSystem: "DELI_BIOMETRIC"
     });
   } catch (error) {
+    const rollbackErrors = [];
     for (let i = appendedEventRows.length - 1; i >= 0; i--) {
       try { eventTarget.sheet.deleteRow(appendedEventRows[i]); }
       catch (rollbackError) {
-        console.error("Deli import event rollback failed for row " + appendedEventRows[i] + ": " + rollbackError.message);
+        rollbackErrors.push("event row " + appendedEventRows[i] + ": " + rollbackError.message);
       }
     }
     rowSnapshots.forEach(snapshot => {
       try { rowTarget.sheet.getRange(snapshot.rowNumber, 1, 1, snapshot.values.length).setValues([snapshot.values]); }
-      catch (rollbackError) { console.error("Deli import row rollback failed: " + rollbackError.message); }
+      catch (rollbackError) { rollbackErrors.push("import row " + snapshot.rowNumber + ": " + rollbackError.message); }
     });
     if (batchSnapshot) {
       try {
         const found = deliImportFindBatchLocked_(batchTarget, batchId);
         batchTarget.sheet.getRange(found.rowNumber, 1, 1, batchSnapshot.length).setValues([batchSnapshot]);
-      } catch (rollbackError) { console.error("Deli import batch rollback failed: " + rollbackError.message); }
+      } catch (rollbackError) { rollbackErrors.push("batch status: " + rollbackError.message); }
+    }
+    if (rollbackErrors.length) {
+      try {
+        const found = deliImportFindBatchLocked_(batchTarget, batchId);
+        const failed = found.values;
+        failed[batchTarget.map.Status] = "RECONCILIATION_REQUIRED";
+        failed[batchTarget.map.Failure_Details_JSON] = JSON.stringify({
+          originalError: String(error.message || error),
+          rollbackErrors: rollbackErrors,
+          appendedEventRows: appendedEventRows
+        });
+        batchTarget.sheet.getRange(found.rowNumber, 1, 1, failed.length).setValues([failed]);
+      } catch (statusError) {
+        rollbackErrors.push("could not mark reconciliation status: " + statusError.message);
+      }
+      throw new Error("Deli import failed and rollback was incomplete. Batch " + batchId +
+        " is blocked for manual administrator reconciliation. " + rollbackErrors.join(" | "));
     }
     throw error;
   } finally {
