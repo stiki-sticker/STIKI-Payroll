@@ -507,6 +507,7 @@ function commitDeliAttendanceImportBatch_(actor, body) {
     const stored = deliImportGetRowsLocked_(rowTarget, batchId);
     if (!stored.length) throw new Error("The approved batch contains no event rows.");
     const normalized = stored.map(item => deliImportStoredRowToEvent_(item.values, rowTarget.map));
+    normalized.forEach(event => { event.deviceId = String(batch[batchTarget.map.Device_ID] || ""); });
     deliImportValidateEventsAgainstCurrentData_(normalized);
 
     const existing = eventTarget.sheet.getLastRow() > 1
@@ -656,6 +657,7 @@ function deliImportValidateStoredBatchLocked_(batch, batchMap, rowTarget) {
     throw new Error("Import batch row count does not match its submitted preview.");
   }
   const normalized = stored.map(item => deliImportStoredRowToEvent_(item.values, rowTarget.map));
+  normalized.forEach(event => { event.deviceId = String(batch[batchMap.Device_ID] || ""); });
   deliImportValidateEventsAgainstCurrentData_(normalized);
 }
 
