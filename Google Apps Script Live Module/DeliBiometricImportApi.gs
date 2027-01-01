@@ -116,6 +116,13 @@ function ensureDeliBiometricImportSchema() {
     if (!eventSheet || eventSheet.getLastColumn() < 1) {
       throw new Error("Attendance_Events must already exist with its current header row.");
     }
+    // Validate the existing core attendance schema before appending importer
+    // provenance columns. Do not silently bless a malformed sheet as ready.
+    const eventMap = getHeaderMap_(eventSheet);
+    requireColumns_(eventMap, [
+      "Event_ID", "Request_ID", "Employee_ID", "Event_Type", "Event_At",
+      "Work_Date", "Source", "Device_ID", "Actor_User_ID", "Notes", "Created_At"
+    ]);
     deliImportEnsureHeaders_(eventSheet, DELI_IMPORT_EVENT_EXTRA_HEADERS_);
 
     const batchSheet = deliImportEnsureSheet_(ss, "Attendance_Import_Batches", DELI_IMPORT_BATCH_HEADERS_);
