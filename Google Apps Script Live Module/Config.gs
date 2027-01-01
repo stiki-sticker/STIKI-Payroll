@@ -40,6 +40,8 @@ const APP_CONFIG = Object.freeze({
     POSITIONS: "Positions",
     ATTENDANCE: "Attendance",
     ATTENDANCE_EVENTS: "Attendance_Events",
+    ATTENDANCE_IMPORT_BATCHES: "Attendance_Import_Batches",
+    ATTENDANCE_IMPORT_BATCH_ROWS: "Attendance_Import_Batch_Rows",
     ATTENDANCE_DEVICES: "Attendance_Devices",
     BIOMETRIC_MAPPINGS: "Biometric_Mappings",
     ATTENDANCE_ADJUSTMENTS: "Attendance_Adjustments",
@@ -95,7 +97,24 @@ const SHEET_HEADERS = Object.freeze({
   Attendance_Events: [
     "Event_ID", "Request_ID", "Employee_ID", "Event_Type",
     "Event_At", "Work_Date", "Source", "Device_ID",
-    "Actor_User_ID", "Notes", "Created_At"
+    "Actor_User_ID", "Notes", "Created_At",
+    "Import_Batch_ID", "Source_File_Name", "Source_File_SHA256",
+    "Source_Sheet", "Source_Row", "Source_Evidence_JSON"
+  ],
+
+  Attendance_Import_Batches: [
+    "Batch_ID", "Source_System", "Device_ID", "Period_Start", "Period_End",
+    "Status", "Preview_Fingerprint", "Source_Files_JSON", "Submitted_By",
+    "Submitted_At", "Approved_By", "Approved_At", "Rejected_By", "Rejected_At",
+    "Rejection_Reason", "Committed_By", "Committed_At", "Event_Count",
+    "Duplicate_Count", "Failure_Details_JSON"
+  ],
+
+  Attendance_Import_Batch_Rows: [
+    "Import_Row_ID", "Batch_ID", "Sequence", "Employee_ID",
+    "Biometric_User_ID", "Work_Date", "Event_Type", "Event_At",
+    "Request_ID", "Source_File_Name", "Source_File_SHA256", "Source_Sheet",
+    "Source_Row", "Source_Evidence_JSON", "Status", "Event_ID", "Result_Note"
   ],
 
   Attendance_Devices: [
