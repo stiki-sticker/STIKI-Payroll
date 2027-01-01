@@ -90,6 +90,18 @@ function runDeliBiometricImportUnitTests() {
     );
   }, "valid source sheet row");
 
+  const manifest = deliImportNormalizeSourceFiles_([
+    source,
+    { name: "Abnormal Report.xlsx", size: 2048, sha256: "b".repeat(64) },
+    { name: "Attendance Report.xlsx", size: 4096, sha256: "c".repeat(64) }
+  ]);
+  assert("exactly three source reports are normalized", manifest.length === 3);
+  assertThrows("duplicate source filenames are rejected", function () {
+    deliImportNormalizeSourceFiles_([source, source, {
+      name: "Attendance Report.xlsx", size: 4096, sha256: "c".repeat(64)
+    }]);
+  }, "Duplicate source filenames");
+
   return {
     ok: true,
     testCount: results.length,
