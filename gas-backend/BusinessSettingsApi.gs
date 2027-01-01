@@ -116,8 +116,10 @@ function saveBusinessOperatingSchedule_(actor, body) {
     if (matches.length) {
       operation = "UPDATE_BUSINESS_OPERATING_SCHEDULE";
       const rowNumber = matches[0];
-      sheet.getRange(rowNumber, map.Setting_Value + 1).setValue(JSON.stringify(payload));
-      sheet.getRange(rowNumber, map.Description + 1).setValue(description);
+      const row = sheet.getRange(rowNumber, 1, 1, sheet.getLastColumn()).getValues()[0];
+      row[map.Setting_Value] = JSON.stringify(payload);
+      row[map.Description] = description;
+      sheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
     } else {
       const row = new Array(sheet.getLastColumn()).fill("");
       row[map.Setting_Key] = key;
