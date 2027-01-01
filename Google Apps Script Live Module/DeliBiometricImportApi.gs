@@ -63,6 +63,48 @@ function handleDeliBiometricImportApiAction_(action, body) {
 }
 
 /**
+ * Read-only preflight for the Deli import schema. Does not create or modify sheets.
+ */
+function checkDeliBiometricImportSchema() {
+  const ss = getDatabase_();
+  const checks = [];
+  const eventSheet = ss.getSheetByName(APP_CONFIG.SHEETS.ATTENDANCE_EVENTS);
+  checks.push(deliImportSchemaCheck_(eventSheet, APP_CONFIG.SHEETS.ATTENDANCE_EVENTS, [
+    "Event_ID", "Request_ID", "Employee_ID", "Event_Type", "Event_At",
+    "Work_Date", "Source", "Device_ID", "Actor_User_ID", "Notes", "Created_At"
+  ].concat(DELI_IMPORT_EVENT_EXTRA_HEADERS_)));
+  checks.push(deliImportSchemaCheck_(ss.getSheetByName("Attendance_Import_Batches"),
+    "Attendance_Import_Batches", DELI_IMPORT_BATCH_HEADERS_));
+  checks.push(deliImportSchemaCheck_(ss.getSheetByName("Attendance_Import_Batch_Rows"),
+    "Attendance_Import_Batch_Rows", DELI_IMPORT_ROW_HEADERS_));
+  return {
+    ok: checks.every(item => item.status === "READY"),
+    checks: checks,
+    message: checks.every(item => item.status === "READY")
+      ? "Deli import schema is ready."
+      : "Schema changes are required. Run ensureDeliBiometricImportSchema() only after taking a spreadsheet backup."
+  };
+}
+
+function deliImportSchemaCheck_(sheet, name, requiredHeaders) {
+  if (!sheet) return { sheet: name, status: "MISSING", missingHeaders: requiredHeaders.slice() };
+  const lastColumn = sheet.getLastColumn();
+  const headers = lastColumn > 0
+    ? sheet.getRange(1, 1, 1, lastColumn).getDisplayValues()[0].map(value => String(value || "").trim())
+    : [];
+  const populated = headers.filter(Boolean);
+  const duplicates = populated.filter((value, index) => populated.indexOf(value) !== index);
+  const missing = requiredHeaders.filter(header => !headers.includes(header));
+  return {
+    sheet: name,
+    status: duplicates.length ? "DUPLICATE_HEADERS" : missing.length ? "INCOMPLETE" : "READY",
+    missingHeaders: missing,
+    duplicateHeaders: [...new Set(duplicates)],
+    dataRows: Math.max(0, sheet.getLastRow() - 1)
+  };
+}
+
+/**
  * Explicit, idempotent schema migration. No rows are rewritten or deleted.
  */
 function ensureDeliBiometricImportSchema() {
