@@ -564,9 +564,11 @@ function rejectDeliAttendanceImportBatch_(actor, body) {
   const reason = deliImportText_(body.reason, "Rejection reason", 1000);
   if (!batchId) throw new Error("Batch ID is required.");
   const target = deliImportGetSheet_("Attendance_Import_Batches", DELI_IMPORT_BATCH_HEADERS_);
+  const rowTarget = deliImportGetSheet_("Attendance_Import_Batch_Rows", DELI_IMPORT_ROW_HEADERS_);
   const lock = LockService.getScriptLock();
   lock.waitLock(15000);
   let snapshot = null;
+  let rowSnapshots = [];
   try {
     const found = deliImportFindBatchLocked_(target, batchId);
     const row = found.values;
@@ -576,6 +578,13 @@ function rejectDeliAttendanceImportBatch_(actor, body) {
     if (String(row[target.map.Submitted_By] || "") === actor.userId) {
       throw new Error("The uploader cannot reject their own batch.");
     }
+    const storedRows = deliImportGetRowsLocked_(rowTarget, batchId);
+    rowSnapshots = storedRows.map(item => ({ rowNumber: item.rowNumber, values: item.values.slice() }));
+    storedRows.forEach(item => {
+      item.values[rowTarget.map.Status] = "REJECTED";
+      item.values[rowTarget.map.Result_Note] = "Rejected by " + actor.userId + ": " + reason;
+      rowTarget.sheet.getRange(item.rowNumber, 1, 1, item.values.length).setValues([item.values]);
+    });
     snapshot = row.slice();
     row[target.map.Status] = "REJECTED";
     row[target.map.Rejected_By] = actor.userId;
@@ -588,6 +597,10 @@ function rejectDeliAttendanceImportBatch_(actor, body) {
       const found = deliImportFindBatchLocked_(target, batchId);
       target.sheet.getRange(found.rowNumber, 1, 1, snapshot.length).setValues([snapshot]);
     }
+    rowSnapshots.forEach(item => {
+      try { rowTarget.sheet.getRange(item.rowNumber, 1, 1, item.values.length).setValues([item.values]); }
+      catch (rollbackError) { console.error("Deli rejection row rollback failed: " + rollbackError.message); }
+    });
     throw error;
   } finally {
     lock.releaseLock();
