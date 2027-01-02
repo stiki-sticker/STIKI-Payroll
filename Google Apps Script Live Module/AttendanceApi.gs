@@ -1,11 +1,13 @@
 /**
  * STIKI Payroll - Attendance Event API
  *
- * Initial personal-device attendance service.
- * Kiosk authentication and biometric imports are deliberately not enabled
- * until their device-specific trust and import formats are verified.
+ * Attendance event service for personal clocking and approved Deli imports.
+ * Personal clocking remains authenticated to the employee's own account.
+ * Deli biometric imports use the separate admin/developer two-person review
+ * workflow in DeliBiometricImportApi.gs; this API does not bypass that workflow.
  *
- * Events are append-only. The server supplies all timestamps and employee IDs.
+ * Events are append-only. The server supplies authoritative personal-event
+ * timestamps and employee IDs; imported events retain source-row provenance.
  */
 
 function handleAttendanceApiAction_(action, body) {
@@ -232,19 +234,40 @@ function listAttendanceEvents_(employeeId, body) {
 
 function attendanceEventPublic_(row, map) {
   const at = row[map.Event_At] instanceof Date
-    ? Utilities.formatDate(row[map.Event_At], APP_CONFIG.TIME_ZONE, "yyyy-MM-dd'T'HH:mm:ssXXX")
+    ? Utilities.formatDate(
+        row[map.Event_At],
+        APP_CONFIG.TIME_ZONE,
+        "yyyy-MM-dd'T'HH:mm:ssXXX"
+      )
     : String(row[map.Event_At] || "");
+
   return {
     eventId: String(row[map.Event_ID] || ""),
     requestId: String(row[map.Request_ID] || ""),
-    employeeId: normalizeEmployeeId_(row[map.Employee_ID]),
+    employeeId: normalizeEmployeeId_(
+      row[map.Employee_ID]
+    ),
     eventType: String(row[map.Event_Type] || ""),
     eventAt: at,
-    workDate: attendanceWorkDate_(row[map.Work_Date]),
-    source: String(row[map.Source] || "")
+    workDate: attendanceWorkDate_(
+      row[map.Work_Date]
+    ),
+    source: String(row[map.Source] || ""),
+    deviceId: map.Device_ID !== undefined ? String(row[map.Device_ID] || "") : "",
+    actorUserId: map.Actor_User_ID !== undefined ? String(row[map.Actor_User_ID] || "") : "",
+    notes: map.Notes !== undefined ? String(row[map.Notes] || "") : "",
+    importBatchId: map.Import_Batch_ID !== undefined ? String(row[map.Import_Batch_ID] || "") : "",
+    sourceFileName: map.Source_File_Name !== undefined ? String(row[map.Source_File_Name] || "") : "",
+    sourceFileSha256: map.Source_File_SHA256 !== undefined ? String(row[map.Source_File_SHA256] || "") : "",
+    sourceSheet: map.Source_Sheet !== undefined ? String(row[map.Source_Sheet] || "") : "",
+    sourceRow: map.Source_Row !== undefined ? Number(row[map.Source_Row] || 0) : 0
   };
 }
 
+
+/**
+ * Normalizes a stored work date to YYYY-MM-DD.
+ */
 function attendanceWorkDate_(value) {
   if (value instanceof Date && !isNaN(value.getTime())) {
     return Utilities.formatDate(value, APP_CONFIG.TIME_ZONE, "yyyy-MM-dd");

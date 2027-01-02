@@ -32,31 +32,20 @@ const API_ACTIONS = [
   "developerBootstrap",
   "validateSession",
   "logout",
-  "listAuditLogs",
   "listUserAccounts",
   "createUserAccount",
   "resetUserPassword",
   "setUserStatus",
   "setEmployeeEditPermission",
   "listEmployees",
-  "getEmployeeFormOptions",
-  "createEmployee",
-  "getEmployeeForEdit",
-  "updateEmployee",
-  "previewEmployeeRoster",
-  "commitEmployeeRoster",
   "listBiometricMappings",
   "listBiometricMappingEmployees",
   "saveBiometricMapping",
   "deactivateBiometricMapping",
-  "listAttendanceImportExceptions",
-  "resolveAttendanceImportException",
-  "getBusinessOperatingSchedule",
-  "saveBusinessOperatingSchedule",
-  "listHolidays",
-  "saveHoliday",
-  "deactivateHoliday",
-  "seedPhilippineHolidayCalendar",
+  "getEmployeeFormOptions",
+  "createEmployee",
+  "getEmployeeForEdit",
+  "updateEmployee",
   "recordAttendanceEvent",
   "getAttendanceStatus",
   "listAttendanceEvents",
@@ -69,8 +58,14 @@ const API_ACTIONS = [
   "bulkSaveWorkSchedule",
   "getArchiveStatus",
   "runArchiveNow",
-  "authorizeFirebaseIdentityVerification"
-];
+  "authorizeFirebaseIdentityVerification",
+  "createDeliAttendanceImportBatch",
+  "listDeliAttendanceImportBatches",
+  "getDeliAttendanceImportBatch",
+  "approveDeliAttendanceImportBatch",
+  "rejectDeliAttendanceImportBatch",
+  "commitDeliAttendanceImportBatch"
+];;
 
 function jsonResponse(data, status, headers) {
   return Response.json(data, {
@@ -307,16 +302,30 @@ export default {
       return respond({ ok: false, error: "Method not allowed." }, 405);
     }
 
+    // Deli attendance batches carry per-punch source evidence and need a
+    // larger request allowance than ordinary interactive API actions.
     const contentLength = Number(
       request.headers.get("Content-Length") || 0
     );
-    if (contentLength > 65536) {
+    const maxRequestBytes = 5 * 1024 * 1024;
+    if (contentLength > maxRequestBytes) {
+      return respond({ ok: false, error: "Request too large." }, 413);
+    }
+
+    let rawBody;
+    try {
+      rawBody = await request.text();
+    } catch (error) {
+      return respond({ ok: false, error: "Invalid request body." }, 400);
+    }
+    const requestBytes = new TextEncoder().encode(rawBody).byteLength;
+    if (requestBytes > maxRequestBytes) {
       return respond({ ok: false, error: "Request too large." }, 413);
     }
 
     let body;
     try {
-      body = await request.json();
+      body = JSON.parse(rawBody);
     } catch (error) {
       return respond({ ok: false, error: "Invalid JSON." }, 400);
     }
@@ -326,6 +335,17 @@ export default {
     }
 
     const action = String(body.action || "").trim();
+    const deliImportActions = new Set([
+      "createDeliAttendanceImportBatch",
+      "listDeliAttendanceImportBatches",
+      "getDeliAttendanceImportBatch",
+      "approveDeliAttendanceImportBatch",
+      "rejectDeliAttendanceImportBatch",
+      "commitDeliAttendanceImportBatch"
+    ]);
+    if (!deliImportActions.has(action) && requestBytes > 65536) {
+      return respond({ ok: false, error: "Request too large." }, 413);
+    }
 
     // Existing secure random generation service.
     if (!action || action === "random") {
